@@ -1,0 +1,18 @@
+[package]
+name = "entropy-output"
+version = "0.1.0"
+edition = "2021"
+description = "Entropy Player — WASAPI 输出与 FFmpeg 解码流"
+
+[dependencies]
+cpal = "0.15.3"
+entropy-core = { path = "../entropy-core" }
+entropy-decoder = { path = "../entropy-decoder" }
+entropy-dsp = { path = "../entropy-dsp" }
+
+[target.'cfg(windows)'.dependencies]
+wasapi = "0.28"
+
+[target.'cfg(target_os = "android")'.dependencies]
+oboe = { version = "0.6", features = ["java-interface"] }
+libc = "0.2"

@@ -1,0 +1,15 @@
+[package]
+name = "entropy-headless"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "Entropy Player 无头核心冒烟入口（列设备 → 播放 → 输出 JSON → 退出码）"
+
+[[bin]]
+name = "entropy-smoke"
+path = "src/main.rs"
+
+[dependencies]
+entropy-core = { path = "../entropy-core" }
+entropy-engine = { path = "../entropy-engine" }
+entropy-ipc = { path = "../entropy-ipc" }

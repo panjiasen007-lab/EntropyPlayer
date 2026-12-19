@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 原生启动层与网页载入页统一：深色底 + 带容器的品牌图标，不再直接铺透明前景层。 -->
+    <item android:drawable="@color/launch_bg" />
+    <item
+        android:width="132dp"
+        android:height="132dp"
+        android:gravity="center"
+        android:drawable="@drawable/launch_icon" />
+</layer-list>

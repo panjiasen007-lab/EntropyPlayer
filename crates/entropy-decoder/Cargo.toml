@@ -1,0 +1,10 @@
+[package]
+name = "entropy-decoder"
+version = "0.1.0"
+edition = "2021"
+description = "Entropy Player — FFmpeg sidecar 探测与解码"
+
+[dependencies]
+entropy-core = { path = "../entropy-core" }
+scarletbook = "1.1"
+encoding_rs = "0.8"

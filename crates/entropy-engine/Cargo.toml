@@ -1,0 +1,10 @@
+[package]
+name = "entropy-engine"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "Entropy Player 状态机 / 队列 / 播放模式 / Snapshot 单点写入"
+
+[dependencies]
+entropy-core = { path = "../entropy-core" }
+entropy-dsp = { path = "../entropy-dsp" }

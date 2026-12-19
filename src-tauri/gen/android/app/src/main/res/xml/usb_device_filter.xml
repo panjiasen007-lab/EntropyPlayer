@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 只接管 USB 音频类设备（UAC），避免对 U 盘、键盘等弹出「用本应用处理」。 -->
+<resources>
+    <usb-device class="1" />
+    <!-- 不少 UAC2 DAC（如 TempoTec M3）设备类为 0，只在接口层声明音频；
+         这里按 VID/PID 补充匹配，保证插入时系统会询问是否由本应用接管。 -->
+    <usb-device vendor-id="8929" product-id="61452" />
+</resources>

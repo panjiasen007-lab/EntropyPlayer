@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 启动图标容器：与自适应图标一致的深色圆角底 + 品牌前景，避免前景“悬空”。 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="#0A0B0D" />
+            <corners android:radius="26dp" />
+        </shape>
+    </item>
+    <item android:drawable="@mipmap/ic_launcher_foreground" />
+</layer-list>

@@ -1,0 +1,10 @@
+[package]
+name = "entropy-ipc"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "Entropy Player 命令分发与 Snapshot JSON 契约（Tauri / NAPI 共用）"
+
+[dependencies]
+entropy-core = { path = "../entropy-core" }
+entropy-engine = { path = "../entropy-engine" }

@@ -1,0 +1,22 @@
+{
+  "name": "entropy-player",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Entropy Player / 混沌音乐 — 全平台高保真本地曲库播放器 UI 与内核骨架",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 5173",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 0.0.0.0 --port 4173",
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build",
+    "core:test": "cargo test --workspace",
+    "core:smoke": "cargo run -p entropy-headless --quiet"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.7"
+  }
+}

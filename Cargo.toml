@@ -1,0 +1,15 @@
+[workspace]
+members = [
+    "crates/entropy-core",
+    "crates/entropy-dsp",
+    "crates/entropy-engine",
+    "crates/entropy-decoder",
+    "crates/entropy-output",
+    "crates/entropy-ipc",
+    "crates/entropy-headless",
+]
+exclude = ["src-tauri"]
+resolver = "2"
+
+[profile.dev.package.scarletbook]
+opt-level = 2

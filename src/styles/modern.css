@@ -1,0 +1,3440 @@
+/* ============================================================
+   Entropy Player · 极简黑白视觉层
+   在 design.css / bridge.css 之后加载，用中性灰阶覆盖设计稿遗留的
+   星云、霓虹、彩色渐变与玻璃高光。
+   深色 / 浅色两套主题共用同一套 1px 细边框、扁平卡片与克制的
+   黑白强调色；有线框 / 无边框仅调整外壳与分隔线策略。
+   ============================================================ */
+
+/* ---------- 1. 设计令牌 ---------- */
+html[data-theme='dark'] {
+  --bg0: #0a0a0a;
+  --bg1: #0d0d0d;
+  --bg2: #141414;
+  --bg3: #1a1a1a;
+  --bg4: #242424;
+  --t1: #f5f5f5;
+  --t2: #a3a3a3;
+  --t3: #737373;
+  --line: rgba(255, 255, 255, 0.09);
+  --line2: rgba(255, 255, 255, 0.16);
+  --accent: #e5e5e5;
+  --accent2: #ffffff;
+  --accent-soft: rgba(255, 255, 255, 0.08);
+  --accent-line: rgba(255, 255, 255, 0.22);
+  --glass-1: rgba(20, 20, 20, 0.78);
+  --glass-2: rgba(13, 13, 13, 0.92);
+  --glass-line: rgba(255, 255, 255, 0.09);
+  --glass-hi: transparent;
+  --shadow: 0 18px 44px rgba(0, 0, 0, 0.4);
+  --bevel: none;
+  --hud: #a3a3a3;
+  --hud-dim: rgba(163, 163, 163, 0.14);
+  --spec-bg: transparent;
+  /* 音质标签与状态色统一收敛为灰阶 */
+  --ok: #d4d4d4;
+  --warn: #a3a3a3;
+  --err: #e5e5e5;
+  --dsd: #d4d4d4;
+  --hr: #d4d4d4;
+  --mqa: #d4d4d4;
+  --wave-red: #a3a3a3;
+  --wave-cyan: #d4d4d4;
+  --wave-violet: #a3a3a3;
+  --wave-blue: #b3b3b3;
+  --knob-tick: rgba(255, 255, 255, 0.32);
+  --knob-rim: rgba(255, 255, 255, 0.18);
+  --knob-glow: rgba(255, 255, 255, 0.06);
+}
+
+html[data-theme='light'] {
+  --bg0: #f4f4f5;
+  --bg1: #ffffff;
+  --bg2: #ffffff;
+  --bg3: #f0f0f1;
+  --bg4: #e4e4e7;
+  --t1: #111111;
+  --t2: #525252;
+  --t3: #8a8a8a;
+  --line: rgba(0, 0, 0, 0.09);
+  --line2: rgba(0, 0, 0, 0.16);
+  --accent: #171717;
+  --accent2: #000000;
+  --accent-soft: rgba(0, 0, 0, 0.06);
+  --accent-line: rgba(0, 0, 0, 0.2);
+  --glass-1: rgba(255, 255, 255, 0.82);
+  --glass-2: rgba(255, 255, 255, 0.95);
+  --glass-line: rgba(0, 0, 0, 0.09);
+  --glass-hi: transparent;
+  --shadow: 0 16px 36px rgba(0, 0, 0, 0.08);
+  --bevel: none;
+  --hud: #525252;
+  --hud-dim: rgba(82, 82, 82, 0.12);
+  --spec-bg: transparent;
+  --ok: #404040;
+  --warn: #737373;
+  --err: #171717;
+  --dsd: #525252;
+  --hr: #525252;
+  --mqa: #525252;
+  --wave-red: #8a8a8a;
+  --wave-cyan: #525252;
+  --wave-violet: #8a8a8a;
+  --wave-blue: #6b6b6b;
+  --knob-tick: rgba(0, 0, 0, 0.32);
+  --knob-rim: rgba(0, 0, 0, 0.18);
+  --knob-glow: rgba(0, 0, 0, 0.05);
+}
+
+/* 默认强调色保持黑白；用户手动选择的其它强调色仍按原规则生效。 */
+html[data-accent='ice'] {
+  --accent: #e5e5e5;
+  --accent2: #ffffff;
+  --accent-soft: rgba(255, 255, 255, 0.08);
+  --accent-line: rgba(255, 255, 255, 0.22);
+}
+
+html[data-theme='light'][data-accent='ice'] {
+  --accent: #171717;
+  --accent2: #000000;
+  --accent-soft: rgba(0, 0, 0, 0.06);
+  --accent-line: rgba(0, 0, 0, 0.2);
+}
+
+/* ---------- 2. 全局背景：程序化星际动画 ---------- */
+/* 动态场景由 #ep-interstellar 画布绘制，页面一律透明浮在它上面。 */
+html {
+  background: var(--bg0);
+}
+
+body {
+  background: transparent !important;
+}
+
+.ep-interstellar {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  display: block;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+}
+
+#app {
+  position: relative;
+  z-index: 1;
+}
+
+/* 页面级容器全部透明，只保留卡片 / 面板自身的底色。 */
+html[data-theme] .ep-app,
+html[data-theme] .ep-app .win,
+html[data-theme] .ep-app .concept,
+html[data-theme] .ep-app .ep-mobile-app,
+html[data-theme] .ep-app .poster-phone,
+html[data-theme] .ep-app .phone-screen,
+html[data-theme] .ep-app .phone-body,
+html[data-theme] .ep-app .main,
+html[data-theme] .ep-app .main-content,
+html[data-theme] .ep-app .ls-main {
+  background: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
+}
+
+/* 旧版星野 / 星云 / 乐队场景全部停用，统一交给全局星际背景。 */
+html[data-theme] .ep-app .concept::before,
+html[data-theme] .ep-app .concept::after,
+html[data-theme] .ep-app .concept .cx-sky,
+html[data-theme] .ep-app .poster-phone .pp-scene,
+html[data-theme] .ep-app .poster-phone .pp-sky {
+  content: none !important;
+  display: none !important;
+  background: none !important;
+  animation: none !important;
+}
+
+/* 极简黑白没有玻璃磨砂的视觉需求；设计稿给整窗 / 手机内容区加了 8px 背景模糊，
+   大面积 backdrop-filter 会让安卓 WebView 每帧重算背景，页面切换时偶发整屏不重绘，
+   这里统一关掉。 */
+.win,
+.mock-stage,
+.tablet,
+.phone,
+.phone-screen,
+.phone-body,
+.phone-nav,
+.page-dock,
+.cx-panel,
+.cx-dock,
+.cx-card,
+.player-panel,
+.player-dock,
+.pp-lower,
+.pp-pop,
+.pp-backdrop,
+.ly-card,
+.ep-titlebar,
+.ep-picker,
+.ly-showcase::before,
+.poster-phone .ly-showcase::before,
+.ly-lab::before,
+.scan-sheet,
+.ep-picker-backdrop,
+.pp-backdrop {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+body::before,
+body::after,
+html::after {
+  display: none !important;
+}
+
+html[data-platform='android'] .ep-mobile-app,
+html[data-platform='android'] .ep-mobile-app > .phone-screen,
+html[data-platform='android'] .ep-mobile-app > .poster-phone {
+  background: var(--bg0) !important;
+}
+
+html[data-platform='android'] .ep-mobile-app > .phone-screen .phone-body {
+  background: transparent !important;
+}
+
+/* ---------- 3. 设备外壳：细边框替代厚黑边与星点海报 ---------- */
+.phone {
+  background: var(--bg1) !important;
+  border: 1px solid var(--line2) !important;
+  border-radius: 28px !important;
+  box-shadow: 0 28px 64px rgba(0, 0, 0, 0.4) !important;
+}
+
+.phone::before,
+.phone::after,
+.phone .notch {
+  display: none !important;
+}
+
+.phone-screen {
+  background: var(--bg1) !important;
+  border-radius: 27px !important;
+}
+
+.phone-screen::before,
+.phone-screen::after {
+  display: none !important;
+}
+
+/* 真机自带状态栏：隐藏模板里的假状态栏与假时钟。 */
+html[data-platform='android'] .ep-mobile-app .phone-status,
+html[data-platform='android'] .ep-mobile-app .pp-clock {
+  display: none !important;
+}
+
+.phone-head {
+  padding: 8px 14px 10px !important;
+}
+
+.phone-head b {
+  font-size: calc(17px * var(--ep-font-scale, 1)) !important;
+  font-weight: 700 !important;
+  letter-spacing: 0 !important;
+  color: var(--t1) !important;
+}
+
+.phone-body {
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  margin: 0 !important;
+}
+
+/* ---------- 4. 底部导航 ---------- */
+.ep-mobile-app .phone-nav {
+  background: var(--bg1) !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 16px !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.ep-mobile-app .phone-nav div {
+  color: var(--t3) !important;
+  gap: 3px !important;
+}
+
+.ep-mobile-app .phone-nav div.on {
+  color: var(--t1) !important;
+  text-shadow: none !important;
+}
+
+/* ---------- 5. 卡片 / 列表 / 表单 ---------- */
+.ep-mobile-app .set-group,
+.ep-mobile-app .lib-card,
+.ep-mobile-app .lib-quick-btn,
+.ep-mobile-app .lib-action,
+.ep-mobile-app .p-search,
+.ep-mobile-app .m-block,
+.ep-mobile-app .scan-group,
+.ep-mobile-app .scan-hero,
+.ep-mobile-app .scan-big-v2,
+.ep-mobile-app .scan-progress-card {
+  background: var(--bg2) !important;
+  background-image: none !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 16px !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.ep-mobile-app .set-group-h {
+  background: transparent !important;
+  color: var(--t3) !important;
+  font-size: calc(10px * var(--ep-font-scale, 1)) !important;
+  letter-spacing: 0.08em !important;
+  text-transform: none !important;
+  padding: 12px 16px 8px !important;
+  border-bottom: 1px solid var(--line) !important;
+}
+
+.ep-mobile-app .set-row {
+  padding: 13px 16px !important;
+  border-bottom: 1px solid var(--line) !important;
+}
+
+.ep-mobile-app .set-row .k {
+  color: var(--t1) !important;
+  font-size: calc(13px * var(--ep-font-scale, 1)) !important;
+  font-weight: 500 !important;
+}
+
+.ep-mobile-app .set-row .k .sub {
+  color: var(--t3) !important;
+  margin-top: 2px !important;
+}
+
+.ep-mobile-app .set-row .v {
+  color: var(--t3) !important;
+  font-size: calc(12px * var(--ep-font-scale, 1)) !important;
+}
+
+/* 仅界面设置行的下拉项绘制倒三角；普通 "›" 箭头（乱码修复等）保持文字。 */
+.ep-mobile-app .set-row .v i.caret {
+  display: inline-block;
+  width: 0;
+  height: 0;
+  font-size: 0;
+  margin-left: 5px;
+  vertical-align: middle;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-top: 5px solid var(--t2);
+}
+
+.ep-mobile-app .set-row .v.pickv i {
+  color: var(--t3) !important;
+  font-style: normal;
+  margin-left: 4px;
+  font-size: calc(11px * var(--ep-font-scale, 1));
+  border: 0;
+  width: auto;
+  height: auto;
+}
+
+.ep-mobile-app .set-row:active {
+  background: var(--bg3) !important;
+}
+
+.ep-mobile-app .set-foot {
+  color: var(--t3) !important;
+}
+
+.ep-mobile-app .set-group + .set-group {
+  margin-top: 12px !important;
+}
+
+/* 开关：黑白主题下用白色 / 深色轨道。 */
+.ep-mobile-app .switch {
+  background: var(--bg4) !important;
+  box-shadow: none !important;
+}
+
+.ep-mobile-app .switch.on {
+  background: var(--accent) !important;
+}
+
+.ep-mobile-app .switch i {
+  background: var(--t2) !important;
+}
+
+.ep-mobile-app .switch.on i {
+  background: var(--bg0) !important;
+}
+
+/* ---------- 6. 曲库页 ---------- */
+.ep-mobile-app .lib-summary {
+  color: var(--t3) !important;
+}
+
+.ep-mobile-app .lib-card b {
+  font-size: calc(14px * var(--ep-font-scale, 1)) !important;
+  font-weight: 600 !important;
+}
+
+.ep-mobile-app .lib-card svg,
+.ep-mobile-app .lib-quick-btn svg {
+  color: var(--t2) !important;
+}
+
+/* 快捷操作块：设计稿在浅色下用青蓝文字，统一回中性灰。 */
+.ep-mobile-app .lib-action,
+.ep-mobile-app .lib-action svg {
+  color: var(--t2) !important;
+}
+
+.ep-mobile-app .lib-card:active,
+.ep-mobile-app .lib-quick-btn:active,
+.ep-mobile-app .lib-action:active {
+  background: var(--bg3) !important;
+  border-color: var(--line2) !important;
+  transform: none !important;
+}
+
+.ep-mobile-app .p-search {
+  border-radius: 12px !important;
+}
+
+.ep-mobile-app .track {
+  border-bottom: 1px solid var(--line) !important;
+}
+
+.ep-mobile-app .track.on {
+  background: var(--accent-soft) !important;
+}
+
+.ep-mobile-app .track .nm {
+  color: var(--t1) !important;
+  font-weight: 500 !important;
+}
+
+.ep-mobile-app .track .mut {
+  color: var(--t3) !important;
+}
+
+.ep-mobile-app .track .tm {
+  color: var(--t3) !important;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 专辑 / 艺术家分组行：长名称与副标题都必须省略，避免撑开列表。 */
+.ep-mobile-app .lib-group-row .nm {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* 虚拟列表行做布局 / 绘制隔离：滚动换窗时重排只影响单行，降低整页绘制成本。 */
+.ep-mobile-app .lib-group-row,
+.ep-mobile-app .p-track {
+  contain: layout paint;
+}
+
+.ep-mobile-app .lib-group-row .mut {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 46%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ep-mobile-app .chip,
+.ep-mobile-app .badge {
+  border: 1px solid var(--line2) !important;
+  border-radius: 6px !important;
+  background: transparent !important;
+  color: var(--t2) !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+  font-weight: 600 !important;
+}
+
+/* 音质标签：每档使用独立色相，深浅主题各一套，便于快速区分。 */
+html[data-theme='dark'] {
+  --q-dsd64: #f0b35b;
+  --q-dsd128: #c79bff;
+  --q-dsd256: #58e0ff;
+  --q-dsd512: #ff86c8;
+  --q-dxd: #ffb27a;
+  --q-hr: #6ea8ff;
+  --q-sq: #5fe0d8;
+  --q-hq: #b8e986;
+  --q-standard: #9fb3c8;
+  --q-unknown: #7c8b9c;
+  --q-mqa: #ff8f9a;
+}
+
+html[data-theme='light'] {
+  --q-dsd64: #9a6100;
+  --q-dsd128: #6b32c9;
+  --q-dsd256: #006c8c;
+  --q-dsd512: #b01560;
+  --q-dxd: #9c5115;
+  --q-hr: #1656b8;
+  --q-sq: #0f766e;
+  --q-hq: #587300;
+  --q-standard: #52677a;
+  --q-unknown: #78838f;
+  --q-mqa: #8e3fd1;
+}
+
+.ep-mobile-app .badge.b-dsd64 {
+  color: var(--q-dsd64) !important;
+  background: color-mix(in srgb, var(--q-dsd64) 14%, transparent) !important;
+  border-color: color-mix(in srgb, var(--q-dsd64) 45%, transparent) !important;
+}
+
+.ep-mobile-app .badge.b-dsd128 {
+  color: var(--q-dsd128) !important;
+  background: color-mix(in srgb, var(--q-dsd128) 14%, transparent) !important;
+  border-color: color-mix(in srgb, var(--q-dsd128) 45%, transparent) !important;
+}
+
+.ep-mobile-app .badge.b-dsd256 {
+  color: var(--q-dsd256) !important;
+  background: color-mix(in srgb, var(--q-dsd256) 14%, transparent) !important;
+  border-color: color-mix(in srgb, var(--q-dsd256) 45%, transparent) !important;
+}
+
+.ep-mobile-app .badge.b-dsd512 {
+  color: var(--q-dsd512) !important;
+  background: color-mix(in srgb, var(--q-dsd512) 14%, transparent) !important;
+  border-color: color-mix(in srgb, var(--q-dsd512) 45%, transparent) !important;
+}
+
+.ep-mobile-app .badge.b-dxd {
+  color: var(--q-dxd) !important;
+  background: color-mix(in srgb, var(--q-dxd) 14%, transparent) !important;
+  border-color: color-mix(in srgb, var(--q-dxd) 45%, transparent) !important;
+}
+
+.ep-mobile-app .badge.b-hr {
+  color: var(--q-hr) !important;
+  background: color-mix(in srgb, var(--q-hr) 14%, transparent) !important;
+  border-color: color-mix(in srgb, var(--q-hr) 45%, transparent) !important;
+}
+
+.ep-mobile-app .badge.b-sq {
+  color: var(--q-sq) !important;
+  background: color-mix(in srgb, var(--q-sq) 14%, transparent) !important;
+  border-color: color-mix(in srgb, var(--q-sq) 45%, transparent) !important;
+}
+
+.ep-mobile-app .badge.b-hq {
+  color: var(--q-hq) !important;
+  background: color-mix(in srgb, var(--q-hq) 14%, transparent) !important;
+  border-color: color-mix(in srgb, var(--q-hq) 45%, transparent) !important;
+}
+
+.ep-mobile-app .badge.b-standard {
+  color: var(--q-standard) !important;
+  background: color-mix(in srgb, var(--q-standard) 14%, transparent) !important;
+  border-color: color-mix(in srgb, var(--q-standard) 45%, transparent) !important;
+}
+
+.ep-mobile-app .badge.b-unknown {
+  color: var(--q-unknown) !important;
+  background: color-mix(in srgb, var(--q-unknown) 12%, transparent) !important;
+  border-color: color-mix(in srgb, var(--q-unknown) 40%, transparent) !important;
+}
+
+.ep-mobile-app .badge.b-mqa {
+  color: var(--q-mqa) !important;
+  background: color-mix(in srgb, var(--q-mqa) 14%, transparent) !important;
+  border-color: color-mix(in srgb, var(--q-mqa) 45%, transparent) !important;
+}
+
+.ep-mobile-app .chip.on,
+.ep-mobile-app .preset.on {
+  background: var(--accent) !important;
+  border-color: var(--accent) !important;
+  color: var(--bg0) !important;
+}
+
+/* 曲库标题右侧快捷操作：中性胶囊。 */
+.ep-mobile-app .lib-act {
+  color: var(--t2) !important;
+  background: var(--bg3) !important;
+  border: 0 !important;
+  border-radius: 8px !important;
+  padding: 5px 9px !important;
+  font-weight: 500 !important;
+}
+
+.ep-mobile-app .lib-act:active {
+  background: var(--bg4) !important;
+  opacity: 1 !important;
+}
+
+.ep-mobile-app .lib-edit {
+  border: 0 !important;
+  background: var(--bg3) !important;
+  color: var(--t2) !important;
+  border-radius: 8px !important;
+  padding: 5px 9px !important;
+}
+
+.ep-mobile-app .lib-edit.on {
+  background: var(--accent) !important;
+  color: var(--bg0) !important;
+}
+
+/* 文件夹视图面包屑：显示当前层级，点击任意一级直接返回该目录。 */
+.ep-mobile-app .lib-crumb {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 2px 8px;
+  color: var(--t3);
+  font-size: calc(10px * var(--ep-font-scale, 1));
+}
+
+.ep-mobile-app .lib-crumb span {
+  padding: 2px 5px;
+  border-radius: 6px;
+  max-width: 42vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ep-mobile-app .lib-crumb span.on {
+  color: var(--t1);
+  background: var(--bg2);
+}
+
+.ep-mobile-app .lib-crumb i {
+  font-style: normal;
+  opacity: 0.45;
+}
+
+/* 设置页分区选项卡：分段控件。 */
+.ep-mobile-app .set-nav {
+  gap: 3px !important;
+  padding: 3px !important;
+  background: var(--bg2) !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 12px !important;
+}
+
+.ep-mobile-app .set-nav > div {
+  flex: 1;
+  display: flex !important;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 8px 10px !important;
+  border-radius: 9px !important;
+  border: 0 !important;
+  background: transparent !important;
+  color: var(--t2) !important;
+  font-size: calc(12px * var(--ep-font-scale, 1)) !important;
+  box-shadow: none !important;
+}
+
+.ep-mobile-app .set-nav > div.on {
+  background: var(--bg4) !important;
+  color: var(--t1) !important;
+  font-weight: 600 !important;
+}
+
+/* ---------- 7. 播放页：黑白星盘（星空 / 星球 / 旋转光环） ---------- */
+
+html[data-platform='android'] .ep-mobile-app > .poster-phone {
+  padding-top: max(44px, env(safe-area-inset-top)) !important;
+}
+
+/* 星空：细碎灰阶星点 + 极弱径向光，不出现彩色。 */
+.poster-phone .pp-sky {
+  display: block !important;
+  background: radial-gradient(48% 34% at 50% 26%, rgba(255, 255, 255, 0.05), transparent 72%) !important;
+}
+
+.poster-phone .pp-sky::before {
+  opacity: 0.55 !important;
+  --star: rgba(255, 255, 255, 0.6);
+  --star-dim: rgba(255, 255, 255, 0.28);
+}
+
+.poster-phone .pp-sky::after {
+  display: none !important;
+}
+
+html[data-theme='light'] .ep-app .poster-phone .pp-sky {
+  background: radial-gradient(48% 34% at 50% 24%, rgba(0, 0, 0, 0.05), transparent 72%) !important;
+}
+
+html[data-theme='light'] .ep-app .poster-phone .pp-sky::before {
+  --star: rgba(0, 0, 0, 0.34);
+  --star-dim: rgba(0, 0, 0, 0.15);
+}
+
+/* 星球本体：深色岩面 + 星点；有封面时由 .pp-planet-art 覆盖为灰阶剪影。 */
+html[data-theme] .ep-app.ep-mobile-app .poster-phone .pp-orbit::before {
+  content: '' !important;
+  position: absolute;
+  inset: 1.5%;
+  border-radius: 50%;
+  border: 1px solid var(--line2) !important;
+  background:
+    radial-gradient(1.3px 1.3px at 28% 24%, rgba(255, 255, 255, 0.5) 0 60%, transparent 100%),
+    radial-gradient(1.1px 1.1px at 63% 17%, rgba(255, 255, 255, 0.42) 0 60%, transparent 100%),
+    radial-gradient(1.4px 1.4px at 78% 42%, rgba(255, 255, 255, 0.46) 0 60%, transparent 100%),
+    radial-gradient(1px 1px at 22% 58%, rgba(255, 255, 255, 0.34) 0 60%, transparent 100%),
+    radial-gradient(1.2px 1.2px at 68% 76%, rgba(255, 255, 255, 0.4) 0 60%, transparent 100%),
+    radial-gradient(1px 1px at 42% 84%, rgba(255, 255, 255, 0.3) 0 60%, transparent 100%),
+    radial-gradient(circle at 42% 34%, rgba(255, 255, 255, 0.055), transparent 48%),
+    radial-gradient(circle at 50% 50%, #181818 0 42%, #0f0f0f 68%, #0a0a0a 100%) !important;
+  box-shadow: inset 0 0 44px rgba(0, 0, 0, 0.66) !important;
+  z-index: 0;
+}
+
+html[data-theme='light'] .ep-app.ep-mobile-app .poster-phone .pp-orbit::before {
+  background:
+    radial-gradient(1.3px 1.3px at 28% 24%, rgba(0, 0, 0, 0.32) 0 60%, transparent 100%),
+    radial-gradient(1.1px 1.1px at 63% 17%, rgba(0, 0, 0, 0.26) 0 60%, transparent 100%),
+    radial-gradient(1.4px 1.4px at 78% 42%, rgba(0, 0, 0, 0.3) 0 60%, transparent 100%),
+    radial-gradient(1px 1px at 22% 58%, rgba(0, 0, 0, 0.2) 0 60%, transparent 100%),
+    radial-gradient(1.2px 1.2px at 68% 76%, rgba(0, 0, 0, 0.24) 0 60%, transparent 100%),
+    radial-gradient(1px 1px at 42% 84%, rgba(0, 0, 0, 0.18) 0 60%, transparent 100%),
+    radial-gradient(circle at 42% 34%, rgba(255, 255, 255, 0.5), transparent 48%),
+    radial-gradient(circle at 50% 50%, #f0f0f0 0 42%, #e4e4e4 68%, #dadada 100%) !important;
+  box-shadow: inset 0 0 40px rgba(0, 0, 0, 0.08) !important;
+}
+
+/* 灰阶封面剪影：有封面时铺满星球，压暗后乐队剪影感更强。 */
+.poster-phone .pp-planet {
+  position: absolute;
+  inset: 2.6%;
+  border-radius: 50%;
+  overflow: hidden;
+  /* 高于内圈刻度层：星球表面保持干净，刻度只作为外圈光环存在。 */
+  z-index: 2;
+  pointer-events: none;
+  display: none;
+}
+
+.poster-phone .pp-orbit.has-art .pp-planet {
+  display: block;
+}
+
+.poster-phone .pp-planet-art {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center;
+  filter: grayscale(1) contrast(1.08) brightness(0.55);
+  transform: scale(1.02);
+}
+
+html[data-theme='light'] .ep-app .poster-phone .pp-planet-art {
+  filter: grayscale(1) contrast(1.02) brightness(0.98);
+}
+
+.poster-phone .pp-planet::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 36%, transparent 32%, rgba(0, 0, 0, 0.55) 96%);
+}
+
+html[data-theme='light'] .ep-app .poster-phone .pp-planet::after {
+  background: radial-gradient(circle at 50% 36%, transparent 34%, rgba(255, 255, 255, 0.35) 96%);
+}
+
+/* 旋转光环：三圈灰阶刻度 / 弧线，缓慢自转。 */
+.poster-phone .pp-ring {
+  display: block !important;
+}
+
+html[data-theme] .ep-app .poster-phone .pp-ring.r1 {
+  border: 1px solid var(--line2) !important;
+  box-shadow: none !important;
+}
+
+html[data-theme] .ep-app .poster-phone .pp-ring.r1::before {
+  background: repeating-conic-gradient(from 0deg, var(--t3) 0 0.55deg, transparent 0.55deg 3.4deg) !important;
+  filter: none !important;
+  opacity: 0.4 !important;
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 4px)) !important;
+  mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 4px)) !important;
+}
+
+html[data-theme] .ep-app .poster-phone .pp-ring.r2 {
+  border: 1px solid var(--line) !important;
+  box-shadow: none !important;
+}
+
+html[data-theme] .ep-app .poster-phone .pp-ring.r2::before {
+  background: conic-gradient(from 210deg, transparent 0 58%, var(--t2) 68%, var(--t3) 74%, transparent 84% 100%) !important;
+  opacity: 0.62 !important;
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1px)) !important;
+  mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1px)) !important;
+}
+
+html[data-theme] .ep-app .poster-phone .pp-ring.r3 {
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+
+html[data-theme] .ep-app .poster-phone .pp-ring.r3::before {
+  background: repeating-conic-gradient(from 0deg, var(--t3) 0 1.1deg, transparent 1.1deg 4.8deg) !important;
+  opacity: 0.42 !important;
+}
+
+html[data-theme] .ep-app .poster-phone .pp-ring.r3::after {
+  background: repeating-conic-gradient(from 0deg, var(--t3) 0 0.7deg, transparent 0.7deg 45deg) !important;
+  opacity: 0.24 !important;
+}
+
+/* 环上信号点：统一为白 / 灰，不再使用青、品红霓虹色。 */
+html[data-theme='dark'] .ep-app .poster-phone .pp-ring.r1::after,
+html[data-theme='system'] .ep-app .poster-phone .pp-ring.r1::after {
+  background: radial-gradient(circle at 50% 0, #ffffff 0 1.2px, rgba(255, 255, 255, 0.42) 2.2px, transparent 4px) !important;
+  filter: none !important;
+}
+
+html[data-theme='dark'] .ep-app .poster-phone .pp-ring.r2::after,
+html[data-theme='system'] .ep-app .poster-phone .pp-ring.r2::after {
+  background: radial-gradient(circle at 50% 0, #ffffff 0 1.6px, rgba(255, 255, 255, 0.55) 2.6px, rgba(255, 255, 255, 0.14) 4.6px, transparent 6px) !important;
+  filter: none !important;
+}
+
+html[data-theme='light'] .ep-app .poster-phone .pp-ring.r1::after {
+  background: radial-gradient(circle at 50% 0, #111111 0 1.2px, rgba(0, 0, 0, 0.4) 2.2px, transparent 4px) !important;
+  filter: none !important;
+}
+
+html[data-theme='light'] .ep-app .poster-phone .pp-ring.r2::after {
+  background: radial-gradient(circle at 50% 0, #111111 0 1.6px, rgba(0, 0, 0, 0.52) 2.6px, rgba(0, 0, 0, 0.14) 4.6px, transparent 6px) !important;
+  filter: none !important;
+}
+
+/* 圆盘外的细密旋转刻线：不再覆盖星球表面，只保留外圈光环细节。 */
+html[data-theme] .ep-app.ep-mobile-app .poster-phone .pp-orbit::after {
+  display: none !important;
+}
+
+/* 歌词：留在星球中央，加深/提亮遮罩保证可读性。 */
+.poster-phone .ly-showcase {
+  z-index: 3;
+}
+
+.poster-phone .ly-showcase::before {
+  display: block !important;
+  background: radial-gradient(closest-side, rgba(0, 0, 0, 0.55), rgba(0, 0, 0, 0.28) 58%, transparent 88%) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+html[data-theme='light'] .ep-app .poster-phone .ly-showcase::before {
+  background: radial-gradient(closest-side, rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0.34) 58%, transparent 90%) !important;
+}
+
+.poster-phone .ly-track {
+  padding: 52px 0 !important;
+}
+
+.poster-phone .fx-word .ly-row.on {
+  font-size: calc(16px * var(--ep-font-scale, 1)) !important;
+}
+
+/* 标题区：小封面保持圆形（原有布局），去除发光与彩色描边。 */
+.poster-phone .pp-mini-disc {
+  border: 1px solid var(--line2) !important;
+  background: var(--bg2) !important;
+  box-shadow: none !important;
+}
+
+/* 左上角唱片恢复旋转：bridge 里的呼吸光晕动画覆盖了旋转，这里改回自转。 */
+html[data-theme] .ep-app .poster-phone .pp-mini-disc {
+  animation: cx-spin 16s linear infinite !important;
+  will-change: transform;
+}
+
+html.is-paused .ep-app .poster-phone .pp-mini-disc {
+  animation-play-state: running !important;
+}
+
+/* 播放页中央只保留星轨，不再展示封面星球。 */
+html[data-theme] .ep-app .poster-phone .pp-planet {
+  display: none !important;
+}
+
+/* 内置封面占位符号原本带霓虹渐变：黑白主题下统一灰阶。 */
+html[data-theme] .ep-app svg use[href^='#cv-'],
+html[data-theme] .ep-app span.q > svg,
+html[data-theme] .ep-app span.th > svg,
+html[data-theme] .ep-app .pp-mini-disc > svg {
+  filter: grayscale(1);
+}
+
+.poster-phone .pp-mini-disc::after {
+  background: var(--bg0) !important;
+  border-color: var(--line2) !important;
+}
+
+.poster-phone .pp-head-text b {
+  font-size: calc(15px * var(--ep-font-scale, 1)) !important;
+  font-weight: 700 !important;
+  letter-spacing: 0 !important;
+}
+
+.poster-phone .pp-head-text > span {
+  color: var(--t3) !important;
+  font-size: calc(8px * var(--ep-font-scale, 1)) !important;
+}
+
+.poster-phone .pp-head-meta {
+  color: var(--t3) !important;
+}
+
+.poster-phone .pp-head-meta i {
+  color: var(--t2) !important;
+  font-weight: 600 !important;
+}
+
+.poster-phone .pp-icon-btn {
+  width: 30px !important;
+  height: 30px !important;
+  border-radius: 9px !important;
+  border: 1px solid var(--line) !important;
+  background: var(--bg2) !important;
+  box-shadow: none !important;
+  color: var(--t2) !important;
+}
+
+.poster-phone .pp-icon-btn::after {
+  display: none !important;
+}
+
+.poster-phone .pp-icon-btn svg {
+  width: 15px !important;
+  height: 15px !important;
+  filter: none !important;
+}
+
+.poster-phone .pp-icon-btn:hover,
+.poster-phone .pp-icon-btn[aria-expanded='true'] {
+  color: var(--t1) !important;
+  border-color: var(--line2) !important;
+  transform: none !important;
+}
+
+/* 歌词：纯灰阶，取消渐变、发光与模糊。 */
+.poster-phone .ly-showcase::before {
+  display: none !important;
+}
+
+.poster-phone .ly-row {
+  color: var(--t3) !important;
+  filter: none !important;
+  opacity: 1 !important;
+  transform: none !important;
+}
+
+.poster-phone .ly-row.near {
+  color: var(--t2) !important;
+}
+
+.poster-phone .ly-row.on {
+  color: var(--t1) !important;
+  filter: none !important;
+  font-weight: 700 !important;
+  text-shadow: none !important;
+}
+
+html[data-platform='android'] .ep-mobile-app > .poster-phone > .ly-showcase .ly-row.on,
+.poster-phone .ly-row.on {
+  filter: none !important;
+  text-shadow: none !important;
+}
+
+html[data-platform='android'] .ep-mobile-app > .poster-phone > .ly-showcase .ly-row.on .lt,
+.poster-phone .ly-row.on .lt {
+  background: none !important;
+  background-image: none !important;
+  -webkit-background-clip: border-box !important;
+  background-clip: border-box !important;
+  color: var(--t1) !important;
+  -webkit-text-fill-color: currentColor !important;
+}
+
+.poster-phone .fx-word .ch {
+  color: var(--t3) !important;
+  text-shadow: none !important;
+}
+
+.poster-phone .fx-word .ly-row.on .ch {
+  color: var(--t1) !important;
+}
+
+/* 控制舱：纯色面板（覆盖设计稿的蓝白渐变）。 */
+html[data-theme] .ep-app.ep-mobile-app .poster-phone .pp-lower,
+.poster-phone .pp-lower {
+  background: var(--bg2) !important;
+  background-image: none !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 18px !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  overflow: hidden;
+}
+
+.poster-phone .pp-dock {
+  background: transparent !important;
+  padding: 12px 12px !important;
+  gap: 8px !important;
+}
+
+.poster-phone .pp-progress span {
+  color: var(--t3) !important;
+  font-size: calc(9px * var(--ep-font-scale, 1)) !important;
+}
+
+.poster-phone .pp-progress .pbar i {
+  background: var(--t1) !important;
+}
+
+.poster-phone .pp-progress .pbar em {
+  background: var(--t1) !important;
+  box-shadow: none !important;
+}
+
+/* 进度条粒子和旋钮光晕原本是霓虹色：黑白主题下隐藏。 */
+html[data-theme] .ep-app .poster-phone .pp-progress .pbar i::after,
+html[data-theme] .ep-app .poster-phone .pp-progress .pbar em::after {
+  display: none !important;
+}
+
+.poster-phone .pp-ctrl .btn-i {
+  color: var(--t2) !important;
+}
+
+/* 控制条图标按钮：去掉设计稿的蓝白渐变与内阴影，保持纯色。 */
+html[data-theme] .ep-app .pp-ctrl .btn-i {
+  background: none !important;
+  background-image: none !important;
+  box-shadow: none !important;
+}
+
+/* 音量旋钮的刻度与指针：灰阶化，去掉青色发光。 */
+html[data-theme] .ep-app .knob::before,
+html[data-theme] .ep-app .knob::after {
+  filter: grayscale(1) !important;
+}
+
+html[data-theme] .ep-app .knob::after {
+  box-shadow: none !important;
+}
+
+/* 信号路径：时间线、节点图标与文字全部灰阶，去掉青色 / 琥珀色。 */
+html[data-theme] .ep-app .sig-node::before {
+  background: var(--line) !important;
+}
+
+html[data-theme] .ep-app .sig-name {
+  color: var(--t3) !important;
+}
+
+html[data-theme] .ep-app .sig-dot {
+  background: var(--bg2) !important;
+  border-color: var(--line2) !important;
+  color: var(--t2) !important;
+  box-shadow: none !important;
+}
+
+html[data-theme] .ep-app .sig-dot svg {
+  color: var(--t2) !important;
+}
+
+/* EQ 的 A/B 槽位分段：选中态用主文字色，不再使用青色。 */
+html[data-theme] .ep-app .eq-slot-seg span {
+  background: transparent !important;
+  color: var(--t3) !important;
+}
+
+html[data-theme] .ep-app .eq-slot-seg span.on {
+  background: var(--t1) !important;
+  color: var(--bg0) !important;
+}
+
+.poster-phone .pp-ctrl .btn-play {
+  background: var(--t1) !important;
+  color: var(--bg0) !important;
+  box-shadow: none !important;
+}
+
+.poster-phone .pp-ctrl .btn-play::after {
+  display: none !important;
+}
+
+/* 频谱容器：无底色。 */
+html[data-platform='android'] .ep-mobile-app .pp-spec {
+  background: none !important;
+  mask-image: none !important;
+  -webkit-mask-image: none !important;
+}
+
+/* ---------- 7.5 均衡器页 ---------- */
+.ep-mobile-app .eq-chart {
+  height: min(48vh, 340px) !important;
+  background: var(--bg2) !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 14px !important;
+  box-shadow: none !important;
+  padding: 10px 6px 6px 0 !important;
+  display: flex !important;
+  align-items: stretch;
+  overflow: hidden;
+}
+
+.ep-mobile-app .eq-chart::before {
+  display: none !important;
+}
+
+/* 左侧 dB 刻度：+12 在上、-12 在下，0 dB 落在中轴。 */
+.ep-mobile-app .eq-axis {
+  position: relative;
+  flex: none;
+  width: 34px;
+  margin-bottom: 28px;
+  font-family: var(--mono);
+  font-size: calc(8px * var(--ep-font-scale, 1));
+  color: var(--t3);
+  pointer-events: none;
+}
+
+.ep-mobile-app .eq-axis span {
+  position: absolute;
+  right: 4px;
+  transform: translateY(-50%);
+  line-height: 1;
+}
+
+/* 31 段横向滚动：每段独立列，Hz 标签始终显示。 */
+.ep-mobile-app .eq-scroll {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  touch-action: pan-x;
+  overscroll-behavior-x: contain;
+}
+
+.ep-mobile-app .eq-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.ep-mobile-app .eq-plot {
+  position: relative;
+  height: 100%;
+  padding-bottom: 28px;
+  min-width: calc(31 * 26px);
+}
+
+.ep-mobile-app .eq-cols {
+  display: flex;
+  gap: 4px;
+  height: 100%;
+  align-items: stretch;
+}
+
+.ep-mobile-app .eq-col {
+  flex: 0 0 22px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  height: 100%;
+}
+
+.ep-mobile-app .eq-track {
+  position: relative;
+  width: 100%;
+  flex: 1;
+}
+
+.ep-mobile-app .eq-bar {
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  height: 0;
+  background: var(--t1) !important;
+  border-radius: 2px;
+  box-shadow: none !important;
+  opacity: 0.9 !important;
+  animation: none !important;
+  filter: none !important;
+  touch-action: none;
+}
+
+.ep-mobile-app .eq-bar.neg {
+  background: var(--t3) !important;
+}
+
+.ep-mobile-app .eq-hz {
+  height: 12px;
+  line-height: 12px;
+  font-family: var(--mono);
+  font-size: calc(8px * var(--ep-font-scale, 1));
+  color: var(--t3);
+  white-space: nowrap;
+}
+
+/* 每段下方显示当前正负 dB 数值，正值亮、负值弱。 */
+.ep-mobile-app .eq-db {
+  height: 12px;
+  line-height: 12px;
+  font-family: var(--mono);
+  font-size: calc(7px * var(--ep-font-scale, 1));
+  font-weight: 500;
+  color: var(--t2);
+  white-space: nowrap;
+}
+
+.ep-mobile-app .eq-db.neg {
+  color: var(--t3);
+}
+
+.ep-mobile-app .eq-zero {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc((100% - 28px) / 2);
+  border-top: 1px dashed var(--line2);
+  pointer-events: none;
+}
+
+/* 内置预设只读：柱体变暗，右上角给出说明；需调整时先「重置」或另存自定义。 */
+.ep-mobile-app .eq-chart.is-locked .eq-bar {
+  opacity: 0.5 !important;
+}
+
+.ep-mobile-app .eq-chart.is-locked::after {
+  /* 文案由脚本按当前语言写入 --ep-i18n-eq-readonly，避免样式里写死中文。 */
+  content: var(--ep-i18n-eq-readonly, '内置预设只读');
+  position: absolute;
+  top: 7px;
+  right: 10px;
+  font-size: calc(8px * var(--ep-font-scale, 1));
+  color: var(--t3);
+  pointer-events: none;
+}
+
+/* 自定义预设：与内置预设一致，另加「保存当前」「重置」入口。 */
+.ep-mobile-app .eq-custom {
+  border-color: var(--line2) !important;
+  display: inline-flex !important;
+  align-items: center;
+  gap: 4px;
+}
+
+.ep-mobile-app .eq-custom-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+  font-style: normal;
+  font-size: calc(9px * var(--ep-font-scale, 1));
+  line-height: 1;
+  border-radius: 50%;
+  color: var(--t3);
+  border: 1px solid var(--line2);
+}
+
+.ep-mobile-app .eq-save {
+  color: var(--t2) !important;
+  border-style: dashed !important;
+}
+
+.ep-mobile-app .eq-reset {
+  color: var(--t2) !important;
+  border-style: dashed !important;
+}
+
+/* ---------- 8. 扫描页 / 弹层 ---------- */
+.ep-mobile-app .scan-big-v2.primary {
+  background: var(--bg3) !important;
+  border-color: var(--line2) !important;
+  box-shadow: none !important;
+}
+
+.ep-mobile-app .scan-row,
+.ep-mobile-app .scan-group-h {
+  border-bottom: 1px solid var(--line) !important;
+}
+
+.ep-mobile-app .ep-toast {
+  background: var(--bg3) !important;
+  border: 1px solid var(--line2) !important;
+  border-radius: 12px !important;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.3) !important;
+}
+
+/* 弹层选择器：纯色面板。 */
+.ep-mobile-app .ep-picker,
+.ep-mobile-app .ep-picker-panel {
+  background: var(--bg1) !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 16px !important;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45) !important;
+}
+
+/* 锚定下拉：贴着触发行出现，不再铺满整页。 */
+.ep-mobile-app .ep-picker.is-anchored {
+  justify-content: flex-start;
+  /* 容器只负责定位：背景透明，否则会盖住整页设置内容。 */
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  pointer-events: none;
+}
+
+.ep-mobile-app .ep-picker.is-anchored .ep-picker-backdrop {
+  background: transparent !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  pointer-events: auto;
+}
+
+.ep-mobile-app .ep-picker.is-anchored .ep-picker-panel {
+  position: absolute;
+  margin: 0;
+  border-radius: 12px !important;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.32) !important;
+  animation: ep-picker-drop 0.16s ease-out;
+  pointer-events: auto;
+}
+
+@keyframes ep-picker-drop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* 横版播放页（桌面 concept 舞台）里的选择弹层：同内容页一样用纯色面板，
+   否则会露出设计稿的深蓝玻璃底。 */
+.concept .ep-picker-panel {
+  background: var(--bg1) !important;
+  border: 1px solid var(--line) !important;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45) !important;
+}
+
+.concept .ep-picker-backdrop {
+  background: rgba(0, 0, 0, 0.45);
+}
+
+/* 可点击弹出选项的设置行：统一显示倒三角，提示可下拉选择。 */
+html[data-theme] .ep-app .set-row[data-ep-pick]::after {
+  content: '';
+  flex: none;
+  width: 0;
+  height: 0;
+  margin-left: 5px;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-top: 5px solid var(--t2);
+}
+
+/* 扫描规则卡同样标识可点击选择。 */
+html[data-theme] .ep-app .rule-grid .rule {
+  position: relative;
+  padding-right: 20px;
+}
+
+html[data-theme] .ep-app .rule-grid .rule::after {
+  content: '▾';
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  font-size: 9px;
+  color: var(--t3);
+}
+
+.ep-mobile-app .ep-picker-item.on {
+  background: var(--accent-soft) !important;
+}
+
+/* ---------- 9. 有线框 / 无边框 ---------- */
+html[data-frame='bordered'] .ep-mobile-app .set-row,
+html[data-frame='bordered'] .ep-mobile-app .track,
+html[data-frame='bordered'] .ep-mobile-app .scan-row {
+  border-bottom-color: var(--line) !important;
+}
+
+html[data-frame='borderless'] .ep-mobile-app .set-row,
+html[data-frame='borderless'] .ep-mobile-app .track,
+html[data-frame='borderless'] .ep-mobile-app .scan-row {
+  border-bottom-color: transparent !important;
+}
+
+html[data-frame='borderless'] .ep-mobile-app .set-group,
+html[data-frame='borderless'] .ep-mobile-app .lib-card,
+html[data-frame='borderless'] .ep-mobile-app .lib-quick-btn,
+html[data-frame='borderless'] .ep-mobile-app .lib-action,
+html[data-frame='borderless'] .ep-mobile-app .p-search,
+html[data-frame='borderless'] .ep-mobile-app .m-block,
+html[data-frame='borderless'] .ep-mobile-app .scan-group,
+html[data-frame='borderless'] .ep-mobile-app .scan-hero,
+html[data-frame='borderless'] .ep-mobile-app .scan-big-v2,
+html[data-frame='borderless'] .ep-mobile-app .scan-progress-card {
+  border-color: transparent !important;
+  background: var(--bg2) !important;
+}
+
+/* ---------- 10. 桌面窗口：同一套黑白配色 ---------- */
+html:not([data-platform='android']) .ep-app > .win {
+  border: 1px solid var(--line) !important;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35) !important;
+}
+
+html:not([data-platform='android']) .ep-app .win,
+html:not([data-platform='android']) .ep-app .concept {
+  background: var(--bg1) !important;
+}
+
+/* 桌面播放页：去掉星空、舞台地面与星环，保留唱片与歌词主体。 */
+html:not([data-platform='android']) .ep-app .cx-sky,
+html:not([data-platform='android']) .ep-app .cx-floor,
+html:not([data-platform='android']) .ep-app .cx-ticks,
+html:not([data-platform='android']) .ep-app .cx-ring,
+html:not([data-platform='android']) .ep-app .cx-orbit::after,
+html:not([data-platform='android']) .ep-app .cx-disc-sheen {
+  display: none !important;
+}
+
+html:not([data-platform='android']) .ep-app > .concept {
+  border-color: var(--line) !important;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35) !important;
+}
+
+/* 安卓横版播放页：与竖版一致的黑白极简。
+   设计稿的深空霓虹只属于展示稿，应用内统一收敛为灰阶。 */
+html[data-platform='android'] .ep-app .concept {
+  --neon-a: #e5e5e5;
+  --neon-b: #c9c9c9;
+  --neon-c: #8a8a8a;
+  --neon-a-soft: rgba(255, 255, 255, 0.08);
+  --neon-b-soft: rgba(255, 255, 255, 0.05);
+  --neon-c-soft: rgba(255, 255, 255, 0.04);
+  --neon-a-glow: rgba(255, 255, 255, 0.1);
+  background: var(--bg1) !important;
+  border-color: var(--line) !important;
+}
+
+html[data-theme='light'][data-platform='android'] .ep-app .concept {
+  --neon-a: #171717;
+  --neon-b: #404040;
+  --neon-c: #737373;
+  --neon-a-soft: rgba(0, 0, 0, 0.06);
+  --neon-b-soft: rgba(0, 0, 0, 0.04);
+  --neon-c-soft: rgba(0, 0, 0, 0.03);
+  --neon-a-glow: rgba(0, 0, 0, 0.05);
+}
+
+html[data-platform='android'] .ep-app .cx-sky,
+html[data-platform='android'] .ep-app .cx-floor,
+html[data-platform='android'] .ep-app .cx-ticks,
+html[data-platform='android'] .ep-app .cx-ring,
+html[data-platform='android'] .ep-app .cx-orbit::after,
+html[data-platform='android'] .ep-app .cx-disc-sheen {
+  display: none !important;
+}
+
+/* 唱片本体：去掉青蓝渐变，保留黑胶质感。 */
+html[data-platform='android'] .ep-app .cx-disc {
+  background: radial-gradient(circle at 50% 50%, #0b0b0b 0 10%, #161616 11% 30%, #080808 31% 100%) !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 22px 60px rgba(0, 0, 0, 0.55) !important;
+}
+
+html[data-theme='light'][data-platform='android'] .ep-app .cx-disc {
+  background: radial-gradient(circle at 50% 50%, #e9e9ea 0 10%, #f7f7f8 11% 30%, #dcdcdf 31% 100%) !important;
+  border-color: rgba(0, 0, 0, 0.12) !important;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08), 0 18px 44px rgba(0, 0, 0, 0.12) !important;
+}
+
+/* 星盘外圈光晕与彩弧：应用内一律去掉，只留极淡白色边缘。 */
+html[data-platform='android'] .ep-app .cx-hero::before,
+html[data-platform='android'] .ep-app .cx-hero::after,
+html[data-platform='android'] .ep-app .cx-orbit::before {
+  background: none !important;
+  box-shadow: none !important;
+}
+
+/* 播放页中心原本是一张带方位刻度、会转动的黑胶星盘：
+   横版直接移除，把中间让给整页的星际背景（封面仍保留在左侧「正在播放」卡片）。 */
+html[data-platform='android'] .ep-app .cx-orbit {
+  display: none !important;
+}
+
+/* 歌词特效已经统一成静态排版，模板里的「逐字流光」切换入口不再有对应功能，
+   保留只会让用户点了没反应，横版直接隐藏。 */
+html[data-platform='android'] .ep-app .ly-switch {
+  display: none !important;
+}
+
+/* 播放页右侧队列面板：整条队列放在可滚动容器里，触屏可以直接滑动。 */
+.cx-queue .cx-qlist {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* 动态星际背景远层：复用被隐藏的 .cx-sky 当远景星野，速度更慢形成纵深。 */
+html[data-platform='android'] .ep-app .concept .cx-sky {
+  display: block !important;
+  z-index: 0;
+  opacity: 0.6;
+  background-image:
+    radial-gradient(1.2px 1.2px at 12% 18%, rgba(255, 255, 255, 0.7) 0 60%, transparent 100%),
+    radial-gradient(1px 1px at 26% 71%, rgba(255, 255, 255, 0.45) 0 60%, transparent 100%),
+    radial-gradient(1.3px 1.3px at 41% 34%, rgba(255, 255, 255, 0.6) 0 60%, transparent 100%),
+    radial-gradient(1px 1px at 55% 86%, rgba(255, 255, 255, 0.4) 0 60%, transparent 100%),
+    radial-gradient(1.4px 1.4px at 68% 22%, rgba(255, 255, 255, 0.66) 0 60%, transparent 100%),
+    radial-gradient(1px 1px at 79% 58%, rgba(255, 255, 255, 0.42) 0 60%, transparent 100%),
+    radial-gradient(1.2px 1.2px at 91% 79%, rgba(255, 255, 255, 0.55) 0 60%, transparent 100%),
+    radial-gradient(1px 1px at 34% 92%, rgba(255, 255, 255, 0.38) 0 60%, transparent 100%),
+    radial-gradient(1.1px 1.1px at 7% 61%, rgba(255, 255, 255, 0.5) 0 60%, transparent 100%);
+  background-size: 760px 560px;
+  background-repeat: repeat;
+  animation: ep-star-pan-slow 260s linear infinite;
+  will-change: transform;
+}
+
+/* 浅色主题的远景星野：深灰点。 */
+html[data-theme='light'][data-platform='android'] .ep-app .concept .cx-sky {
+  opacity: 0.5;
+  background-image:
+    radial-gradient(1.2px 1.2px at 12% 18%, rgba(20, 20, 20, 0.4) 0 60%, transparent 100%),
+    radial-gradient(1px 1px at 26% 71%, rgba(20, 20, 20, 0.24) 0 60%, transparent 100%),
+    radial-gradient(1.3px 1.3px at 41% 34%, rgba(20, 20, 20, 0.32) 0 60%, transparent 100%),
+    radial-gradient(1px 1px at 55% 86%, rgba(20, 20, 20, 0.2) 0 60%, transparent 100%),
+    radial-gradient(1.4px 1.4px at 68% 22%, rgba(20, 20, 20, 0.36) 0 60%, transparent 100%),
+    radial-gradient(1px 1px at 79% 58%, rgba(20, 20, 20, 0.22) 0 60%, transparent 100%),
+    radial-gradient(1.2px 1.2px at 91% 79%, rgba(20, 20, 20, 0.3) 0 60%, transparent 100%),
+    radial-gradient(1px 1px at 34% 92%, rgba(20, 20, 20, 0.2) 0 60%, transparent 100%),
+    radial-gradient(1.1px 1.1px at 7% 61%, rgba(20, 20, 20, 0.26) 0 60%, transparent 100%);
+}
+
+/* 动态星际背景第一层：等距平铺的星野缓慢漂移。
+   位移量正好是一个瓦片尺寸，循环无缝；只走合成层，不触发重绘。 */
+html[data-platform='android'] .ep-app .concept::before {
+  content: '';
+  position: absolute;
+  inset: -12%;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0.9;
+  background-image:
+    radial-gradient(1.5px 1.5px at 8% 14%, rgba(255, 255, 255, 0.92) 0 60%, transparent 100%),
+    radial-gradient(1.1px 1.1px at 23% 62%, rgba(255, 255, 255, 0.55) 0 60%, transparent 100%),
+    radial-gradient(1.3px 1.3px at 37% 27%, rgba(255, 255, 255, 0.72) 0 60%, transparent 100%),
+    radial-gradient(1px 1px at 52% 81%, rgba(255, 255, 255, 0.45) 0 60%, transparent 100%),
+    radial-gradient(1.6px 1.6px at 64% 43%, rgba(255, 255, 255, 0.85) 0 60%, transparent 100%),
+    radial-gradient(1px 1px at 71% 9%, rgba(255, 255, 255, 0.5) 0 60%, transparent 100%),
+    radial-gradient(1.2px 1.2px at 84% 68%, rgba(255, 255, 255, 0.62) 0 60%, transparent 100%),
+    radial-gradient(1.1px 1.1px at 93% 32%, rgba(255, 255, 255, 0.58) 0 60%, transparent 100%),
+    radial-gradient(1px 1px at 15% 88%, rgba(255, 255, 255, 0.4) 0 60%, transparent 100%),
+    radial-gradient(1.4px 1.4px at 46% 52%, rgba(255, 255, 255, 0.66) 0 60%, transparent 100%),
+    radial-gradient(1px 1px at 78% 92%, rgba(255, 255, 255, 0.42) 0 60%, transparent 100%),
+    radial-gradient(1.2px 1.2px at 58% 16%, rgba(255, 255, 255, 0.6) 0 60%, transparent 100%);
+  background-size: 460px 360px;
+  background-repeat: repeat;
+  animation: ep-star-pan 150s linear infinite;
+  will-change: transform;
+}
+
+/* 动态星际背景第二层：斜贯画面的银河带与两侧星云，只做透明度呼吸，
+   不做位移 / 模糊，避免大面积重绘拖慢 WebView。 */
+html[data-platform='android'] .ep-app .concept::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(46% 30% at 18% 22%, rgba(255, 255, 255, 0.14), transparent 72%),
+    radial-gradient(40% 26% at 82% 74%, rgba(255, 255, 255, 0.1), transparent 74%),
+    linear-gradient(112deg, transparent 34%, rgba(255, 255, 255, 0.07) 44%, rgba(255, 255, 255, 0.13) 51%, rgba(255, 255, 255, 0.06) 58%, transparent 68%);
+  -webkit-mask-image: none;
+  mask-image: none;
+  animation: ep-nebula-breathe 22s ease-in-out infinite alternate;
+}
+
+@keyframes ep-star-pan {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-460px, -360px, 0);
+  }
+}
+
+@keyframes ep-star-pan-slow {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-760px, -560px, 0);
+  }
+}
+
+@keyframes ep-nebula-breathe {
+  from {
+    opacity: 0.5;
+  }
+  to {
+    opacity: 0.95;
+  }
+}
+
+/* 浅色主题：星野改成深灰点，银河带改成淡墨色。
+   设计稿给浅色 ::before / ::after 写了 !important 的彩色星图，这里必须同样加权重。 */
+html[data-theme='light'][data-platform='android'] .ep-app .concept::before {
+  opacity: 0.95;
+  background-image:
+    radial-gradient(1.5px 1.5px at 8% 14%, rgba(20, 20, 20, 0.62) 0 60%, transparent 100%),
+    radial-gradient(1.1px 1.1px at 23% 62%, rgba(20, 20, 20, 0.4) 0 60%, transparent 100%),
+    radial-gradient(1.3px 1.3px at 37% 27%, rgba(20, 20, 20, 0.5) 0 60%, transparent 100%),
+    radial-gradient(1px 1px at 52% 81%, rgba(20, 20, 20, 0.34) 0 60%, transparent 100%),
+    radial-gradient(1.6px 1.6px at 64% 43%, rgba(20, 20, 20, 0.58) 0 60%, transparent 100%),
+    radial-gradient(1px 1px at 71% 9%, rgba(20, 20, 20, 0.38) 0 60%, transparent 100%),
+    radial-gradient(1.2px 1.2px at 84% 68%, rgba(20, 20, 20, 0.44) 0 60%, transparent 100%),
+    radial-gradient(1.1px 1.1px at 93% 32%, rgba(20, 20, 20, 0.42) 0 60%, transparent 100%),
+    radial-gradient(1px 1px at 15% 88%, rgba(20, 20, 20, 0.3) 0 60%, transparent 100%),
+    radial-gradient(1.4px 1.4px at 46% 52%, rgba(20, 20, 20, 0.48) 0 60%, transparent 100%),
+    radial-gradient(1px 1px at 78% 92%, rgba(20, 20, 20, 0.3) 0 60%, transparent 100%),
+    radial-gradient(1.2px 1.2px at 58% 16%, rgba(20, 20, 20, 0.43) 0 60%, transparent 100%) !important;
+}
+
+html[data-theme='light'][data-platform='android'] .ep-app .concept::after {
+  background:
+    radial-gradient(46% 30% at 18% 22%, rgba(20, 20, 20, 0.07), transparent 72%),
+    radial-gradient(40% 26% at 82% 74%, rgba(20, 20, 20, 0.055), transparent 74%),
+    linear-gradient(112deg, transparent 34%, rgba(20, 20, 20, 0.035) 44%, rgba(20, 20, 20, 0.07) 51%, rgba(20, 20, 20, 0.03) 58%, transparent 68%) !important;
+}
+
+/* 封面占位图（精灵 #cv-*）内部写死了青 / 紫 / 洋红渐变，黑白主题下统一去色；
+   真实专辑封面是 <img>，不受影响。 */
+.ep-app svg:has(> use[href^='#cv-']) {
+  filter: grayscale(1) brightness(0.94);
+}
+
+html[data-theme='light'] .ep-app svg:has(> use[href^='#cv-']) {
+  filter: grayscale(1) contrast(1.02);
+}
+
+/* ---------- 11. 全局黑白收敛（桌面 / 移动共用） ---------- */
+/* 进度条与播放按钮：单色，无发光（设计稿的青色辉光一律清除）。 */
+html[data-theme] .ep-app .pbar {
+  background: var(--line) !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+
+html[data-theme] .ep-app .pbar i,
+.ep-app .pbar i {
+  background: var(--t1) !important;
+  box-shadow: none !important;
+}
+
+html[data-theme] .ep-app .pbar em,
+.ep-app .pbar em {
+  background: var(--t1) !important;
+  box-shadow: none !important;
+}
+
+.ep-app .btn-play {
+  background: var(--t1) !important;
+  color: var(--bg0) !important;
+  box-shadow: none !important;
+}
+
+.ep-app .btn-play::after {
+  display: none !important;
+}
+
+/* ---------- 9. 安卓端所有页面：把设计稿残留的霓虹变量统一收成灰阶 ---------- */
+/* 设计稿里睡眠定时环、.note 提示条、扫描进度等直接引用 --neon-* / --ng-*，
+   这些变量在多个主题块里被反复定义；这里用双属性选择器一次性压回中性灰，
+   避免逐页补丁遗漏。 */
+html[data-theme='dark'][data-platform='android'] {
+  --neon-a: #d4d4d4;
+  --neon-b: #8a8a8a;
+  --neon-c: #b3b3b3;
+  --neon-a-soft: rgba(255, 255, 255, 0.12);
+  --neon-b-soft: rgba(255, 255, 255, 0.08);
+  --neon-c-soft: rgba(255, 255, 255, 0.1);
+  --neon-a-glow: rgba(255, 255, 255, 0.18);
+  --neon-b-glow: rgba(255, 255, 255, 0.12);
+  --neon-c-glow: rgba(255, 255, 255, 0.14);
+  --ng-a: rgba(255, 255, 255, 0.18);
+  --ng-b: rgba(255, 255, 255, 0.12);
+  --ng-c: rgba(255, 255, 255, 0.1);
+  --ng-ring: rgba(255, 255, 255, 0.16);
+  --ng-grid: rgba(255, 255, 255, 0.04);
+  --ng-glass: rgba(255, 255, 255, 0.035);
+}
+
+html[data-theme='light'][data-platform='android'] {
+  --neon-a: #3f3f3f;
+  --neon-b: #6b6b6b;
+  --neon-c: #525252;
+  --neon-a-soft: rgba(0, 0, 0, 0.1);
+  --neon-b-soft: rgba(0, 0, 0, 0.07);
+  --neon-c-soft: rgba(0, 0, 0, 0.08);
+  --neon-a-glow: rgba(0, 0, 0, 0.12);
+  --neon-b-glow: rgba(0, 0, 0, 0.08);
+  --neon-c-glow: rgba(0, 0, 0, 0.1);
+  --ng-a: rgba(0, 0, 0, 0.14);
+  --ng-b: rgba(0, 0, 0, 0.1);
+  --ng-c: rgba(0, 0, 0, 0.08);
+  --ng-ring: rgba(0, 0, 0, 0.14);
+  --ng-grid: rgba(0, 0, 0, 0.04);
+  --ng-glass: rgba(255, 255, 255, 0.4);
+}
+
+/* 提示条：设计稿用青色左边框 + 渐变底，安卓端统一中性灰。 */
+html[data-platform='android'] .note {
+  border-left-color: var(--t3) !important;
+  background: var(--bg2) !important;
+  background-image: none !important;
+}
+
+/* 桌面栏目标签页（元数据校对等）里的长路径：单行省略，避免压到右侧状态列。 */
+.ls-main .file-row .mut,
+.ls-main .file-row .nm {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 元数据校对：桌面表格把「值」挤在 78px 定宽里，宽屏下放开值列，长路径才不会被截哭。 */
+.ls-main .file-row {
+  grid-template-columns: 16px minmax(96px, 200px) minmax(0, 1fr) 84px;
+}
+
+.ls-main .file-row .mut {
+  text-align: left;
+}
+
+/* 桌面柱状频谱：灰阶，无霓虹。 */
+.ep-app .spectrum i {
+  background: var(--t2) !important;
+  box-shadow: none !important;
+  filter: none !important;
+}
+
+/* 设计稿在浅色主题里给频谱和播放键上了青蓝渐变（带 !important），
+   这里用同等优先级 + 更靠后的顺序压回黑白。 */
+html[data-theme] .ep-app .spectrum i {
+  background: linear-gradient(180deg, var(--t2), var(--t3)) !important;
+  box-shadow: none !important;
+  filter: none !important;
+}
+
+html[data-theme] .ep-app .btn-play {
+  background: var(--accent) !important;
+  color: var(--bg0) !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+
+/* 窗口舞台：浅色下也不留青蓝辉光。 */
+html[data-theme='light'][data-platform='android'] .ep-app .concept {
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.08) !important;
+}
+
+/* 页面底色统一为中性色，去掉设计稿的蓝调径向渐变。 */
+html[data-theme='dark'] body,
+html[data-theme='light'] body {
+  background: var(--bg0) !important;
+  background-image: none !important;
+}
+
+/* 桌面播放条：纯色面板。 */
+.ep-app .page-dock {
+  background: var(--bg1) !important;
+  border: 1px solid var(--line) !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.ep-app .page-dock::before {
+  display: none !important;
+}
+
+/* 音量旋钮：黑白哑光。 */
+.ep-app .knob {
+  background:
+    radial-gradient(circle at 50% 38%, rgba(255, 255, 255, 0.1), transparent 46%),
+    radial-gradient(circle at 50% 50%, #1a1a1a 0 52%, #0a0a0a 53% 100%) !important;
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.8), 0 0 0 1px var(--knob-rim) !important;
+}
+
+html[data-theme='light'] .ep-app .knob {
+  background:
+    radial-gradient(circle at 50% 38%, #ffffff, transparent 46%),
+    radial-gradient(circle at 50% 50%, #f5f5f5 0 52%, #e4e4e7 53% 100%) !important;
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.12), 0 0 0 1px var(--knob-rim) !important;
+}
+
+/* 歌词点亮行：全局收回纯色，取消渐变与发光。
+   选择器与设计稿的 !important 规则同级或更高，确保黑白主题生效。 */
+html[data-theme] .ep-app .ly-showcase .ly-row.on,
+.ep-app .ly-row.on {
+  filter: none !important;
+  text-shadow: none !important;
+}
+
+html[data-theme] .ep-app .ly-showcase:not(.fx-word) .ly-row.on .lt,
+.ep-app .ly-row.on .lt {
+  background: none !important;
+  background-image: none !important;
+  color: var(--t1) !important;
+  -webkit-background-clip: border-box !important;
+  background-clip: border-box !important;
+  -webkit-text-fill-color: currentColor !important;
+}
+
+html[data-theme] .ep-app .ly-showcase .ly-row.on .ch,
+.ep-app .ly-row.on .ch {
+  color: var(--t1) !important;
+  text-shadow: none !important;
+}
+
+/* 内联分段控件与预设 chip：选中态用黑白反转。 */
+.ep-app .segmented span.on {
+  background: var(--accent) !important;
+  color: var(--bg0) !important;
+  box-shadow: none !important;
+}
+
+.ep-app .chip.on,
+.ep-app .preset.on {
+  background: var(--accent) !important;
+  border-color: var(--accent) !important;
+  color: var(--bg0) !important;
+}
+
+/* 输入框聚焦：去掉青色光环。 */
+.ep-app .field:focus,
+.ep-app .p-search:focus-within {
+  border-color: var(--line2) !important;
+  box-shadow: none !important;
+}
+
+/* 桌面常用卡片：扁平纯色。 */
+.ep-app .win .set-group,
+.ep-app .win .card,
+.ep-app .win .panel,
+.ep-app .win .hud-cell,
+.ep-app .win .stat-tile,
+.ep-app .win .mode-card,
+.ep-app .win .fmt-cell,
+.ep-app .win .path-list,
+.ep-app .win .stage,
+.ep-app .win .ly-card {
+  background: var(--bg2) !important;
+  background-image: none !important;
+  border-color: var(--line) !important;
+  box-shadow: none !important;
+}
+
+/* 桌面播放页左栏信息卡：中性底色。 */
+.ep-app .cx-panel,
+.ep-app .cx-now {
+  background: var(--bg2) !important;
+  background-image: none !important;
+  border: 1px solid var(--line) !important;
+  box-shadow: none !important;
+}
+
+.ep-app .cx-dock {
+  background: var(--bg1) !important;
+  background-image: none !important;
+  border: 1px solid var(--line) !important;
+  box-shadow: none !important;
+}
+
+/* ============================================================
+   8. 播放页 · 星际乐队动态场景
+   深空星野 / 星云 / 带环巨行星 / 月球 / 小行星 / 光环光扇 /
+   扫射激光 / 舞台四位乐手 / 观众荧光棒。
+   黑白极简配色，深色与浅色两套；播放时演奏、暂停时定格。
+   ============================================================ */
+html[data-theme='dark'] {
+  --sc-sky-1: #050505;
+  --sc-sky-2: #0d0d0d;
+  --sc-sky-3: #151515;
+  --sc-neb-a: #5a5a5a;
+  --sc-neb-b: #454545;
+  --sc-neb-c: #666666;
+  --sc-star: #ffffff;
+  --sc-planet-hi: #6e6e6e;
+  --sc-planet-1: #2a2a2a;
+  --sc-planet-2: #0a0a0a;
+  --sc-planet-rim: #d9d9d9;
+  --sc-ring: #a8a8a8;
+  --sc-ring-hi: #f2f2f2;
+  --sc-moon: #565656;
+  --sc-moon-hi: #9a9a9a;
+  --sc-moon-crater: #2b2b2b;
+  --sc-portal: #e8e8e8;
+  --sc-portal-core: #0a0a0a;
+  --sc-beam: #cfcfcf;
+  --sc-laser-a: #e0e0e0;
+  --sc-laser-b: #bdbdbd;
+  --sc-stage: #111111;
+  --sc-stage-hi: #1e1e1e;
+  --sc-stage-deep: #070707;
+  --sc-stage-edge: #8f8f8f;
+  --sc-stage-glow: #bfbfbf;
+  --sc-band: #050505;
+  --sc-band-rim: #9e9e9e;
+  --sc-drum: #0c0c0c;
+  --sc-crowd: #0a0a0a;
+  --sc-glow-a: #e6e6e6;
+  --sc-glow-b: #bfbfbf;
+  --sc-glow-c: #d4d4d4;
+  --sc-glow-d: #a8a8a8;
+  --sc-vignette: #000000;
+}
+
+html[data-theme='light'] {
+  --sc-sky-1: #f7f7f7;
+  --sc-sky-2: #efefef;
+  --sc-sky-3: #e8e8e8;
+  --sc-neb-a: #cfcfcf;
+  --sc-neb-b: #dedede;
+  --sc-neb-c: #c4c4c4;
+  --sc-star: #a3a3a3;
+  --sc-planet-hi: #f4f4f4;
+  --sc-planet-1: #c9c9c9;
+  --sc-planet-2: #8a8a8a;
+  --sc-planet-rim: #ffffff;
+  --sc-ring: #8f8f8f;
+  --sc-ring-hi: #fafafa;
+  --sc-moon: #c9c9c9;
+  --sc-moon-hi: #f2f2f2;
+  --sc-moon-crater: #9e9e9e;
+  --sc-portal: #5e5e5e;
+  --sc-portal-core: #f7f7f7;
+  --sc-beam: #bdbdbd;
+  --sc-laser-a: #9a9a9a;
+  --sc-laser-b: #6f6f6f;
+  --sc-stage: #d9d9d9;
+  --sc-stage-hi: #eeeeee;
+  --sc-stage-deep: #c2c2c2;
+  --sc-stage-edge: #7a7a7a;
+  --sc-stage-glow: #a8a8a8;
+  --sc-band: #3a3a3a;
+  --sc-band-rim: #ffffff;
+  --sc-drum: #4a4a4a;
+  --sc-crowd: #8f8f8f;
+  --sc-glow-a: #9e9e9e;
+  --sc-glow-b: #7a7a7a;
+  --sc-glow-c: #b8b8b8;
+  --sc-glow-d: #8a8a8a;
+  --sc-vignette: #ffffff;
+}
+
+/* 场景铺满整个播放页，位于所有内容之下。 */
+.poster-phone .pp-scene {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: -1;
+  display: block;
+  pointer-events: none;
+}
+
+/* 旧版星野 / 星球 / 星环让位给新场景。 */
+.poster-phone .pp-sky {
+  display: none !important;
+}
+
+html[data-theme] .ep-app.ep-mobile-app .poster-phone .pp-orbit::before,
+.poster-phone .pp-ring {
+  display: none !important;
+}
+
+/* 歌词：中性遮罩 + 主题化文字色，保证任何画面上都清晰可读。 */
+html[data-theme] .ep-app .poster-phone .ly-showcase::before {
+  display: block !important;
+  inset: -6% -4% !important;
+  background: radial-gradient(closest-side, rgba(0, 0, 0, 0.68), rgba(0, 0, 0, 0.42) 58%, transparent 92%) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  -webkit-mask-image: radial-gradient(closest-side, #000 62%, transparent 92%);
+  mask-image: radial-gradient(closest-side, #000 62%, transparent 92%);
+}
+
+html[data-theme='light'] .ep-app .poster-phone .ly-showcase::before {
+  background: radial-gradient(closest-side, rgba(255, 255, 255, 0.74), rgba(255, 255, 255, 0.46) 58%, transparent 92%) !important;
+}
+
+html[data-theme='dark'] .ep-app .poster-phone .ly-row {
+  color: #d6d6d6 !important;
+  opacity: 0.62 !important;
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.85), 0 0 3px rgba(0, 0, 0, 0.7) !important;
+}
+
+html[data-theme='dark'] .ep-app .poster-phone .ly-row.near {
+  color: #ededed !important;
+  opacity: 0.85 !important;
+}
+
+html[data-theme='dark'] .ep-app .poster-phone .ly-row.on {
+  color: #ffffff !important;
+  opacity: 1 !important;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95), 0 0 20px rgba(0, 0, 0, 0.75) !important;
+}
+
+html[data-theme='dark'] .ep-app .poster-phone .fx-word .ly-row .ch {
+  color: #d0d0d0 !important;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.85) !important;
+}
+
+html[data-theme='dark'] .ep-app .poster-phone .fx-word .ly-row.on .ch {
+  color: #ffffff !important;
+}
+
+html[data-theme='light'] .ep-app .poster-phone .ly-row {
+  color: #3f3f3f !important;
+  opacity: 0.62 !important;
+  text-shadow: 0 1px 10px rgba(255, 255, 255, 0.95), 0 0 3px rgba(255, 255, 255, 0.8) !important;
+}
+
+html[data-theme='light'] .ep-app .poster-phone .ly-row.near {
+  color: #1f1f1f !important;
+  opacity: 0.85 !important;
+}
+
+html[data-theme='light'] .ep-app .poster-phone .ly-row.on {
+  color: #000000 !important;
+  opacity: 1 !important;
+  text-shadow: 0 1px 2px rgba(255, 255, 255, 1), 0 0 16px rgba(255, 255, 255, 0.95) !important;
+}
+
+html[data-theme='light'] .ep-app .poster-phone .fx-word .ly-row .ch {
+  color: #4a4a4a !important;
+  text-shadow: 0 1px 4px rgba(255, 255, 255, 0.9) !important;
+}
+
+html[data-theme='light'] .ep-app .poster-phone .fx-word .ly-row.on .ch {
+  color: #000000 !important;
+}
+
+/* 控制舱与底部导航：半透明玻璃，让舞台与观众透出。 */
+html[data-theme] .ep-app.ep-mobile-app .poster-phone .pp-lower,
+.poster-phone .pp-lower {
+  background: color-mix(in srgb, var(--bg0) 58%, transparent) !important;
+  background-image: none !important;
+  border: 1px solid color-mix(in srgb, var(--t1) 14%, transparent) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(1.15) !important;
+  backdrop-filter: blur(18px) saturate(1.15) !important;
+  box-shadow: none !important;
+}
+
+html[data-theme='light'] .ep-app.ep-mobile-app .poster-phone .pp-lower {
+  background: color-mix(in srgb, #ffffff 66%, transparent) !important;
+  border-color: rgba(80, 70, 120, 0.14) !important;
+}
+
+html[data-theme='dark'] .sc-nebula {
+  opacity: 0.6;
+}
+
+html[data-theme='light'] .sc-nebula {
+  opacity: 0.72;
+}
+
+html[data-theme='light'] .sc-crowd {
+  opacity: 0.72;
+}
+
+html[data-theme] .ep-mobile-app .poster-phone .phone-nav {
+  background: color-mix(in srgb, var(--bg0) 62%, transparent) !important;
+  -webkit-backdrop-filter: blur(16px) saturate(1.1) !important;
+  backdrop-filter: blur(16px) saturate(1.1) !important;
+}
+
+html[data-theme='light'] .ep-mobile-app .poster-phone .phone-nav {
+  background: color-mix(in srgb, #ffffff 70%, transparent) !important;
+  border-color: rgba(80, 70, 120, 0.14) !important;
+}
+
+/* 场景动效：播放时持续运转，暂停 / 减少动态时定格。 */
+@keyframes sc-twinkle {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+
+@keyframes sc-drift {
+  from { transform: translate(-6px, 4px) scale(1); }
+  to { transform: translate(8px, -6px) scale(1.04); }
+}
+
+@keyframes sc-ring-sway {
+  0%, 100% { transform: rotate(-1.6deg); }
+  50% { transform: rotate(1.8deg); }
+}
+
+@keyframes sc-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes sc-portal-pulse {
+  0%, 100% { opacity: 0.78; }
+  50% { opacity: 1; }
+}
+
+@keyframes sc-beam-breathe {
+  0%, 100% { opacity: 0.5; }
+  50% { opacity: 0.9; }
+}
+
+@keyframes sc-sweep-a {
+  from { transform: rotate(-3deg); }
+  to { transform: rotate(4deg); }
+}
+
+@keyframes sc-sweep-b {
+  from { transform: rotate(3deg); }
+  to { transform: rotate(-4deg); }
+}
+
+@keyframes sc-band-bob {
+  0%, 100% { transform: translateY(0) scaleY(1); }
+  50% { transform: translateY(-4px) scaleY(1.01); }
+}
+
+@keyframes sc-jump {
+  0%, 100% { transform: translateY(0) scaleY(1); }
+  35% { transform: translateY(-7px) scaleY(1.012); }
+  60% { transform: translateY(-2px) scaleY(0.996); }
+}
+
+@keyframes sc-sway {
+  0%, 100% { transform: rotate(-2.4deg); }
+  50% { transform: rotate(2.4deg); }
+}
+
+@keyframes sc-headbang {
+  0%, 100% { transform: rotate(-6deg); }
+  50% { transform: rotate(7deg); }
+}
+
+@keyframes sc-hair-swing {
+  0%, 100% { transform: rotate(-6deg); }
+  50% { transform: rotate(8deg); }
+}
+
+@keyframes sc-sing {
+  from { transform: rotate(-13deg); }
+  to { transform: rotate(16deg); }
+}
+
+@keyframes sc-strum {
+  from { transform: rotate(-13deg); }
+  to { transform: rotate(15deg); }
+}
+
+@keyframes sc-drum {
+  from { transform: rotate(-16deg); }
+  to { transform: rotate(18deg); }
+}
+
+@keyframes sc-stick {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+
+.sc-stars {
+  animation: sc-twinkle 6s ease-in-out infinite;
+}
+
+.sc-stars.b {
+  animation-duration: 4.2s;
+  animation-delay: -1.6s;
+}
+
+.sc-nebula {
+  animation: sc-drift 30s ease-in-out infinite alternate;
+}
+
+.sc-rings {
+  animation: sc-ring-sway 22s ease-in-out infinite;
+}
+
+.sc-surface {
+  animation: sc-spin 240s linear infinite;
+  transform-origin: 0 0;
+}
+
+.sc-portal {
+  animation: sc-portal-pulse 2.6s ease-in-out infinite;
+}
+
+.sc-beam {
+  animation: sc-beam-breathe 3.4s ease-in-out infinite;
+}
+
+.sc-laser.a,
+.sc-laser.a2 {
+  animation: sc-sweep-a 9s ease-in-out infinite alternate;
+  transform-origin: 0 336px;
+}
+
+.sc-laser.b,
+.sc-laser.b2 {
+  animation: sc-sweep-b 8s ease-in-out infinite alternate;
+  transform-origin: 576px 348px;
+}
+
+.sc-band {
+  animation: sc-band-bob 1.1s ease-in-out infinite;
+  transform-origin: 288px 720px;
+}
+
+/* 每位乐手在群体律动上再叠加各自的摇摆 / 跳跃，动作更疯。 */
+.sc-singer {
+  animation: sc-jump 0.95s ease-in-out infinite;
+  transform-origin: 288px 722px;
+}
+
+.sc-guitar-l {
+  animation: sc-sway 1.45s ease-in-out infinite;
+  transform-origin: 118px 722px;
+}
+
+.sc-bass-r {
+  animation: sc-sway 1.35s ease-in-out infinite reverse;
+  transform-origin: 456px 722px;
+}
+
+.sc-singer .sc-head {
+  animation: sc-headbang 0.95s ease-in-out infinite;
+  transform-origin: 288px 600px;
+}
+
+.sc-drummer .sc-head {
+  animation: sc-headbang 0.72s ease-in-out infinite;
+  transform-origin: 372px 568px;
+}
+
+.sc-guitar-l .sc-hair {
+  animation: sc-hair-swing 1.45s ease-in-out infinite;
+  transform-origin: 118px 576px;
+}
+
+.sc-bass-r .sc-hair {
+  animation: sc-hair-swing 1.35s ease-in-out infinite reverse;
+  transform-origin: 456px 578px;
+}
+
+.sc-arm.sing {
+  animation: sc-sing 1.15s ease-in-out infinite alternate;
+  transform-origin: 306px 608px;
+}
+
+.sc-arm.strum {
+  animation: sc-strum 0.5s ease-in-out infinite alternate;
+  transform-origin: 136px 620px;
+}
+
+.sc-bass-r .sc-arm.strum {
+  transform-origin: 442px 622px;
+}
+
+.sc-drummer .sc-arm.l {
+  animation: sc-drum 0.45s ease-in-out infinite alternate;
+  transform-origin: 358px 578px;
+}
+
+.sc-drummer .sc-arm.r {
+  animation: sc-drum 0.45s ease-in-out infinite alternate;
+  animation-delay: -0.22s;
+  transform-origin: 386px 578px;
+}
+
+.sc-stick {
+  animation: sc-stick 2.4s ease-in-out infinite;
+}
+
+.sc-stick:nth-child(2n) {
+  animation-delay: -0.9s;
+}
+
+html.is-paused .pp-scene * {
+  animation-play-state: paused !important;
+}
+
+html[data-motion='reduce'] .pp-scene * {
+  animation: none !important;
+}
+
+/* ---------- 9. 封面大图查看 ---------- */
+.ep-cover-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: grid;
+  place-items: center;
+  padding: 28px;
+  background: rgba(0, 0, 0, 0.82);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  animation: ep-cover-in 0.18s ease;
+}
+
+html[data-theme='light'] .ep-cover-viewer {
+  background: rgba(255, 255, 255, 0.86);
+}
+
+.ep-cover-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.ep-cover-stage img {
+  max-width: min(86vw, 560px);
+  max-height: 72vh;
+  border-radius: 16px;
+  object-fit: contain;
+  box-shadow: 0 26px 70px rgba(0, 0, 0, 0.5);
+}
+
+html[data-theme='light'] .ep-cover-stage img {
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.22);
+}
+
+.ep-cover-caption {
+  color: var(--t1);
+  font-size: calc(13px * var(--ep-font-scale, 1));
+  text-align: center;
+  opacity: 0.86;
+}
+
+@keyframes ep-cover-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* ---------- 9. 一级选项统一黑白：导航 / 分段 / 选项行 ---------- */
+
+/* 桌面侧栏一级导航：设计稿的霓虹选中态在这里收敛为灰阶。 */
+html[data-theme] .ep-app .side-item {
+  color: var(--t2) !important;
+  text-shadow: none !important;
+}
+
+html[data-theme] .ep-app .side-item.on {
+  background: var(--accent-soft) !important;
+  border-color: var(--accent-line) !important;
+  color: var(--accent) !important;
+  box-shadow: inset 2px 0 0 var(--accent) !important;
+  text-shadow: none !important;
+}
+
+html[data-theme] .ep-app .side-item .dot {
+  background: var(--accent) !important;
+  box-shadow: none !important;
+}
+
+html[data-theme] .ep-app .side-foot {
+  color: var(--t3) !important;
+}
+
+/* 横版内容页左侧导航：设计稿的深蓝渐变、青色描边与辉光一律收敛为中性灰阶。 */
+html[data-theme] .ep-app .side {
+  background: transparent !important;
+  border-right: 1px solid var(--line) !important;
+  box-shadow: none !important;
+}
+
+html[data-theme] .ep-app .side-logo .m {
+  /* 侧栏左上角用当前应用图标，替换设计稿里的旧青色唱片图。 */
+  background: var(--bg3) url('/brand-128.png') center / cover no-repeat !important;
+  box-shadow: none !important;
+}
+
+html[data-theme] .ep-app .side-logo small {
+  color: var(--t3) !important;
+}
+
+/* 顶部标签页 / 设置分区：选中态只做黑白反转。 */
+html[data-theme] .ep-app .tab.on {
+  color: var(--accent) !important;
+  border-color: var(--accent-line) !important;
+  background: var(--accent-soft) !important;
+}
+
+/* 设置选项胶囊（含屏幕方向 / 主题 / 语言）：保持中性灰阶。 */
+html[data-theme] .ep-app .source-row span {
+  color: var(--t3) !important;
+}
+
+/* 分段选择（屏幕方向等）：容器与未选项都必须是主题底色，
+   设计稿给它们铺了深蓝底 + 浅蓝字，深浅两套主题下都会显脏。 */
+html[data-theme] .ep-app .segmented {
+  border-color: var(--line2) !important;
+  background: var(--bg2);
+}
+
+html[data-theme] .ep-app .segmented span {
+  background: var(--bg2) !important;
+  color: var(--t2) !important;
+  box-shadow: none !important;
+}
+
+html[data-theme] .ep-app .segmented span.on {
+  background: var(--accent) !important;
+  color: var(--bg0) !important;
+  font-weight: 700;
+}
+
+html[data-theme] .ep-app .source-row span.on {
+  color: var(--accent) !important;
+  border-color: var(--accent-line) !important;
+  background: var(--accent-soft) !important;
+  box-shadow: none !important;
+}
+
+/* 界面语言：只保留简体 / 繁體 / English 三项，等分不裁切（英文可换行显示）。 */
+html[data-theme] .ep-app .lang-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+}
+
+html[data-theme] .ep-app .lang {
+  min-width: 0;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+}
+
+/* 列表行选中 / 悬停：只用背景层级区分，不加彩色描边。 */
+html[data-theme] .ep-app .track.on,
+html[data-theme] .ep-app .track-row.selected {
+  background: var(--bg3) !important;
+  box-shadow: inset 2px 0 0 var(--accent) !important;
+}
+
+html[data-theme] .ep-app .track:hover,
+html[data-theme] .ep-app .track-row:hover {
+  background: var(--bg2) !important;
+}
+
+/* ============================================================
+   10. 平板与横版适配
+   横版与竖版共用同一套模板（功能完全一致），只按 data-layout 重排：
+   - 竖版：窄栏 / 平板宽栏居中；
+   - 横版：铺满全屏，播放页左右分栏（星盘 + 控制），不再有固定舞台黑边。
+   ============================================================ */
+
+/* 竖版外壳：桌面预览仍限宽；真机 / 平板一律铺满屏幕，避免两侧留黑边。 */
+.ep-mobile-app > .poster-phone,
+.ep-mobile-app > .phone-screen {
+  max-width: 720px;
+  margin-inline: auto;
+}
+
+/* 竖版模板在宽窗口下一律用宽栏（与 JS 选择的布局一致，不受物理方向影响）。 */
+html[data-layout='mobile'] .ep-mobile-app {
+  max-width: 760px;
+  /* 平板竖屏：窄栏必须居中，否则会贴左留出一条黑边。 */
+  margin-inline: auto;
+}
+
+/* 安卓真机 / 平板的竖版：外壳、舞台、页面容器都铺满整屏。
+   设计稿的 720/760 栏宽是给桌面预览用的，真机上会变成左右两条黑边。 */
+html[data-platform='android'] .ep-mobile-app,
+html[data-platform='android'] .ep-mobile-app > .poster-phone,
+html[data-platform='android'] .ep-mobile-app > .phone-screen {
+  width: 100%;
+  max-width: none;
+  margin-inline: 0;
+}
+
+/* 平板 / 宽窗口竖版：加宽内边距、放大卡片栅格，排布更舒展。 */
+@media (min-width: 600px) {
+  html[data-layout='mobile'] .ep-mobile-app > .poster-phone,
+  html[data-layout='mobile'] .ep-mobile-app > .phone-screen {
+    padding-left: 24px !important;
+    padding-right: 24px !important;
+  }
+
+  html[data-layout='mobile'] .ep-mobile-app > .poster-phone {
+    gap: 10px;
+  }
+
+  html[data-layout='mobile'] .ep-mobile-app .lib-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  html[data-layout='mobile'] .ep-mobile-app .lib-card {
+    padding: 16px 14px;
+  }
+
+  html[data-layout='mobile'] .ep-mobile-app .lib-actions {
+    gap: 12px;
+  }
+
+  html[data-layout='mobile'] .ep-mobile-app .set-row {
+    padding-block: 12px;
+  }
+
+  html[data-layout='mobile'] .ep-mobile-app .phone-head {
+    padding-left: 4px !important;
+    padding-right: 4px !important;
+  }
+
+  /* 底部导航在宽栏下保持等分居中，图标与文字都不贴边。
+     注意：纵向 flex 子项的 cross 轴 auto 外边距会取消拉伸，必须显式给宽度。 */
+  html[data-layout='mobile'] .ep-mobile-app .phone-nav {
+    width: 100%;
+    max-width: 640px;
+    align-self: center;
+    margin-inline: 0 !important;
+  }
+}
+
+/* 真机竖版：内容铺满整屏后，底部导航也跟着铺满，避免两侧再出现窄条留白。 */
+html[data-platform='android'][data-layout='mobile'] .ep-mobile-app .phone-nav {
+  width: 100%;
+  max-width: none;
+}
+
+/* ===== 横版：铺满全屏，无固定舞台、无两侧黑边 ===== */
+html[data-layout='landscape'] .ep-mobile-app,
+html[data-layout='landscape'] .ep-mobile-app > .poster-phone,
+html[data-layout='landscape'] .ep-mobile-app > .phone-screen {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+/* 横版左右可能被挖孔 / 圆角遮挡：留出安全区。 */
+html[data-layout='landscape'] .ep-mobile-app > .poster-phone,
+html[data-layout='landscape'] .ep-mobile-app > .phone-screen {
+  padding-left: max(16px, env(safe-area-inset-left));
+  padding-right: max(16px, env(safe-area-inset-right));
+  padding-bottom: max(8px, env(safe-area-inset-bottom));
+  padding-top: max(8px, env(safe-area-inset-top));
+}
+
+/* 竖版为了避开前置摄像头留的 44px 顶部内边距，在横版收回到 8px。 */
+html[data-platform='android'][data-layout='landscape'] .ep-mobile-app > .poster-phone,
+html[data-platform='android'][data-layout='landscape'] .ep-mobile-app > .phone-screen {
+  padding-top: max(8px, env(safe-area-inset-top)) !important;
+}
+
+/* 播放页：左星盘（含动态背景与歌词）+ 右信息与控制，底部导航通栏。 */
+html[data-layout='landscape'] .ep-mobile-app > .poster-phone {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  grid-template-areas:
+    'top top'
+    'orbit info'
+    'orbit lower'
+    'nav nav';
+  column-gap: clamp(14px, 2.4vw, 34px);
+  row-gap: 6px;
+  align-items: stretch;
+}
+
+html[data-layout='landscape'] .ep-mobile-app > .poster-phone > .pp-top {
+  grid-area: top;
+  padding: 0;
+}
+
+html[data-layout='landscape'] .ep-mobile-app > .poster-phone > .pp-headline {
+  grid-area: info;
+  align-self: end;
+  margin: 0;
+  padding: 0;
+}
+
+/* 星盘：按视口高度与宽度同时取上限，1:1 正方形，任何宽高比都不溢出、不重叠。 */
+html[data-layout='landscape'] .ep-mobile-app > .poster-phone > .pp-orbit {
+  grid-area: orbit;
+  height: max(132px, min(46vw, calc(100vh - 236px))) !important;
+  width: auto !important;
+  aspect-ratio: 1;
+  margin: 0 auto !important;
+  align-self: center;
+  justify-self: center;
+}
+
+html[data-layout='landscape'] .ep-mobile-app > .poster-phone > .pp-lower {
+  grid-area: lower;
+  align-self: start;
+  margin: 0 !important;
+}
+
+html[data-layout='landscape'] .ep-mobile-app > .poster-phone > .phone-nav {
+  grid-area: nav;
+  width: 100%;
+  justify-self: stretch;
+  margin: 4px 0 0 !important;
+}
+
+/* 横版内边距更紧凑：控制区不被压缩，文字不挤压。 */
+html[data-layout='landscape'] .ep-mobile-app .pp-dock {
+  padding: 8px 8px 6px;
+}
+
+html[data-layout='landscape'] .ep-mobile-app .pp-spec {
+  height: 44px;
+}
+
+html[data-layout='landscape'] .ep-mobile-app > .poster-phone .ly-showcase {
+  top: 55%;
+  height: 54%;
+}
+
+/* 横版弹层：避开顶部信息与底部控制，居中留白。 */
+html[data-layout='landscape'] .ep-mobile-app .pp-pop-queue {
+  left: 6%;
+  right: 6%;
+  top: 56px;
+  bottom: 74px;
+}
+
+/* 其它页面：内容区居中放宽，卡片与设置行按宽屏栅格排布。 */
+html[data-layout='landscape'] .ep-mobile-app .phone-head {
+  padding: 4px 4px 6px !important;
+}
+
+html[data-layout='landscape'] .ep-mobile-app .phone-body {
+  width: 100%;
+  max-width: 1160px;
+  margin: 0 auto;
+}
+
+html[data-layout='landscape'] .ep-mobile-app .lib-grid {
+  /* 自适应各种平板分辨率：按可用宽度自动决定列数。 */
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 12px;
+}
+
+html[data-layout='landscape'] .ep-mobile-app .lib-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 10px;
+}
+
+html[data-layout='landscape'] .ep-mobile-app .set-group {
+  margin-inline: auto;
+  max-width: 1000px;
+}
+
+html[data-layout='landscape'] .ep-mobile-app .phone-nav {
+  width: 100%;
+  align-self: stretch;
+  margin-inline: 0 !important;
+}
+
+/* 矮横屏（手机横屏）：进一步压缩顶部留白，保证控制区完整。 */
+@media (max-height: 460px) {
+  html[data-layout='landscape'] .ep-mobile-app > .poster-phone > .pp-top {
+    display: none;
+  }
+
+  html[data-layout='landscape'] .ep-mobile-app > .poster-phone {
+    grid-template-rows: minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      'orbit info'
+      'orbit lower'
+      'nav nav';
+  }
+
+  html[data-layout='landscape'] .ep-mobile-app .phone-nav {
+    height: 50px !important;
+  }
+}
+
+/* ===== 横版内容页：桌面三栏外壳 + 竖版内容（功能与竖版完全一致） ===== */
+/* 滚动交给 .phone-body（与竖版同一个滚动容器），避免虚拟列表按错误的
+   滚动容器计算视窗，导致列表反复回弹、页面来回晃。 */
+.ep-app > .win .main-content.ls-main {
+  padding: 0 !important;
+  overflow: hidden;
+}
+
+.ls-main .ep-landscape-content {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+/* 安卓端原本给竖版外壳铺的深色底，在内容页里要透出桌面外壳。 */
+html[data-platform='android'] .ls-main .ep-landscape-content {
+  background: transparent !important;
+}
+
+/* 页面头沿用竖版的返回箭头与标题，按宽屏收紧高度并保持在滚动区之外。 */
+.ls-main .ep-landscape-content .phone-head {
+  flex: none;
+  width: 100%;
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 4px clamp(16px, 2vw, 32px) 8px !important;
+  box-sizing: border-box;
+}
+
+.ls-main .ep-landscape-content .phone-head b {
+  font-size: calc(19px * var(--ep-font-scale, 1)) !important;
+}
+
+.ls-main .ep-landscape-content .phone-body {
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: 1180px;
+  min-height: 0;
+  height: auto;
+  /* 通用 .phone-body 规则用 margin:0 !important 清过外边距，这里必须同样加权重才能居中。 */
+  margin: 0 auto !important;
+  /* 底部留出播放条高度（82px）+ 距底 14px + 呼吸位，最后一行才不会被遮住。 */
+  padding: 6px clamp(16px, 2vw, 32px) 112px;
+  box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+/* 横版内容页外壳（无窗栏）带 1px 边框，播放条要相对外框与播放页完全重合，
+   因此左右各减 1px、底部提高 1px。 */
+.win:not(:has(> .win-bar)):has(> .win-body .ls-main) > .page-dock {
+  left: 23px;
+  right: 23px;
+  bottom: 13px;
+}
+
+/* 宽屏重排：曲库卡片与快捷入口铺开，设置分组按列对齐。 */
+@media (min-width: 900px) {
+  .ls-main .ep-landscape-content .lib-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .ls-main .ep-landscape-content .lib-actions {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .ls-main .ep-landscape-content .set-group {
+    max-width: none;
+  }
+}
+
+@media (min-width: 1280px) {
+  .ls-main .ep-landscape-content .lib-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+
+  .ls-main .ep-landscape-content .lib-actions {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+/* 文案防溢出：英文 / 繁体较长，允许换行并保证居中，不越界。 */
+.ep-app .set-row,
+.ep-mobile-app .set-row {
+  gap: 10px;
+}
+
+.ep-app .set-row .k,
+.ep-mobile-app .set-row .k {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ep-app .set-row .v,
+.ep-mobile-app .set-row .v {
+  min-width: 0;
+  max-width: 58%;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.ep-app .segmented,
+.ep-mobile-app .segmented {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.ep-app .segmented span,
+.ep-mobile-app .segmented span {
+  flex: 0 1 auto;
+  min-width: 0;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.ep-app .seg button,
+.ep-mobile-app .seg button {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ep-app .rule,
+.ep-mobile-app .rule {
+  overflow-wrap: anywhere;
+}
+
+.ep-app .phone-nav div,
+.ep-mobile-app .phone-nav div {
+  min-width: 0;
+  text-align: center;
+  line-height: 1.2;
+}
+
+.ep-app .set-group-h,
+.ep-mobile-app .set-group-h {
+  line-height: 1.35;
+}
+
+/* ============================================================
+   12. 全局动态星际背景（最后加载，压过前面所有页面底色）
+   ============================================================ */
+
+/* 旧版星野 / 星云 / 乐队场景一律停用。 */
+html[data-theme] .ep-app .concept::before,
+html[data-theme] .ep-app .concept::after,
+html[data-theme] .ep-app .concept .cx-sky,
+html[data-theme] .ep-app .poster-phone .pp-scene,
+html[data-theme] .ep-app .poster-phone .pp-sky {
+  content: none !important;
+  display: none !important;
+  background: none !important;
+  animation: none !important;
+}
+
+/* 页面外壳全部透明，让画布上的星际场景透出；卡片 / 面板仍保留自身底色。 */
+html[data-theme] .ep-app,
+html[data-theme] .ep-app .win,
+html[data-theme] .ep-app .concept,
+html[data-theme] .ep-app .ep-mobile-app,
+html[data-theme] .ep-app .poster-phone,
+html[data-theme] .ep-app .phone-screen,
+html[data-theme] .ep-app .phone-body,
+html[data-theme] .ep-app .main,
+html[data-theme] .ep-app .main-content,
+html[data-theme] .ep-app .main-content.ls-main {
+  background: transparent !important;
+  background-image: none !important;
+  box-shadow: none !important;
+}
+
+
+
+/* ============================================================
+   13. 歌词模块 · 深空细线排版（横版 / 竖版 / 深浅色统一）
+   参考：黑白极简 3D 宇宙线框背景之上的歌词层——
+   极细无衬线、宽松字距、行距呼吸感；当前行最亮，前后行压到 20% 以下；
+   无粗体、无描边、无发光、无渐变、无边框、无背景色块。
+   ============================================================ */
+
+html[data-theme] .ep-app #lyShowcase,
+html[data-theme] .ep-app #mLyShowcase {
+  --ly-ink: 255, 255, 255;
+  --ly-active: 0.9;
+  --ly-near: 0.18;
+  --ly-far: 0.08;
+  position: absolute !important;
+  z-index: 2 !important;
+  pointer-events: none;
+  background: none !important;
+  background-image: none !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  outline: 0 !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  filter: none !important;
+  isolation: auto !important;
+}
+
+html[data-theme='light'] .ep-app #lyShowcase,
+html[data-theme='light'] .ep-app #mLyShowcase {
+  --ly-ink: 10, 10, 10;
+}
+
+/* 歌词层只保留文字本身，所有装饰元素全部关掉。 */
+html[data-theme] .ep-app #lyShowcase::before,
+html[data-theme] .ep-app #mLyShowcase::before,
+html[data-theme] .ep-app #lyShowcase::after,
+html[data-theme] .ep-app #mLyShowcase::after,
+html[data-theme] .ep-app #lyShowcase .ly-echo,
+html[data-theme] .ep-app #mLyShowcase .ly-echo,
+html[data-theme] .ep-app #lyShowcase .ly-fx-ring,
+html[data-theme] .ep-app #mLyShowcase .ly-fx-ring,
+html[data-theme] .ep-app #lyShowcase .ly-fx-particles,
+html[data-theme] .ep-app #mLyShowcase .ly-fx-particles,
+html[data-theme] .ep-app #lyShowcase .ly-fx-title,
+html[data-theme] .ep-app #mLyShowcase .ly-fx-title,
+html[data-theme] .ep-app #lyShowcase .ly-switch,
+html[data-theme] .ep-app #mLyShowcase .ly-switch,
+html[data-theme] .ep-app #lyShowcase .ly-progress,
+html[data-theme] .ep-app #mLyShowcase .ly-progress {
+  display: none !important;
+  content: none !important;
+  background: none !important;
+  box-shadow: none !important;
+}
+
+/* 横版播放页：歌词上移到画面中部偏上，落在红色箭头指示的位置。 */
+html[data-theme] .ep-app .concept #lyShowcase {
+  left: 50% !important;
+  right: auto !important;
+  top: 35.5% !important;
+  bottom: auto !important;
+  width: min(720px, 54vw) !important;
+  height: 22% !important;
+  transform: translateX(-50%) !important;
+}
+
+/* 竖版播放页：歌词上移到星盘中心偏上，和横版保持同一视觉高度。 */
+html[data-theme] .ep-app #mLyShowcase {
+  left: 50% !important;
+  right: auto !important;
+  top: 30.5% !important;
+  bottom: auto !important;
+  width: min(82%, 520px) !important;
+  height: 21% !important;
+  transform: translateX(-50%) !important;
+}
+
+html[data-theme] .ep-app #lyShowcase .ly-scroll,
+html[data-theme] .ep-app #mLyShowcase .ly-scroll {
+  inset: 0 !important;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 14%, #000 86%, transparent 100%) !important;
+  mask-image: linear-gradient(180deg, transparent 0, #000 14%, #000 86%, transparent 100%) !important;
+  scrollbar-width: none;
+}
+
+html[data-theme] .ep-app #lyShowcase .ly-track,
+html[data-theme] .ep-app #mLyShowcase .ly-track {
+  padding: clamp(56px, 10vh, 150px) 0 !important;
+  gap: 0 !important;
+}
+
+/* 歌词行：字号偏小、字重极轻、字距宽松、行距留足呼吸空间。 */
+html[data-theme] .ep-app #lyShowcase .ly-row,
+html[data-theme] .ep-app #mLyShowcase .ly-row {
+  margin: 0 !important;
+  padding: 0 2px !important;
+  max-width: 100% !important;
+  font-family: 'Roboto', 'Noto Sans SC', 'Noto Sans CJK SC', 'Source Han Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif !important;
+  font-size: calc(15px * var(--ep-font-scale, 1)) !important;
+  font-weight: 300 !important;
+  font-synthesis: none !important;
+  line-height: 2.05 !important;
+  letter-spacing: 0.18em !important;
+  text-align: center !important;
+  white-space: normal !important;
+  color: rgba(var(--ly-ink), 1) !important;
+  opacity: var(--ly-far) !important;
+  background: none !important;
+  text-shadow: none !important;
+  filter: none !important;
+  transform: none !important;
+  animation: none !important;
+  transition: opacity 0.6s ease, color 0.6s ease !important;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+/* 行内文字：取消渐变填充、发光与逐字动画，保持干净的裁剪边缘。 */
+html[data-theme] .ep-app #lyShowcase .ly-row .lt,
+html[data-theme] .ep-app #mLyShowcase .ly-row .lt,
+html[data-theme] .ep-app #lyShowcase .ly-row .ch,
+html[data-theme] .ep-app #mLyShowcase .ly-row .ch {
+  display: inline-block !important;
+  background: none !important;
+  background-image: none !important;
+  -webkit-background-clip: border-box !important;
+  background-clip: border-box !important;
+  -webkit-text-fill-color: currentColor !important;
+  color: inherit !important;
+  text-shadow: none !important;
+  filter: none !important;
+  animation: none !important;
+  transform: none !important;
+}
+
+/* 当前行最亮（不靠加粗），邻行 18%，更远行 8%。 */
+html[data-theme] .ep-app #lyShowcase .ly-row.on,
+html[data-theme] .ep-app #mLyShowcase .ly-row.on {
+  opacity: var(--ly-active) !important;
+  color: rgba(var(--ly-ink), 1) !important;
+  font-weight: 300 !important;
+  font-size: calc(15px * var(--ep-font-scale, 1)) !important;
+}
+
+html[data-theme] .ep-app #lyShowcase .ly-row.near,
+html[data-theme] .ep-app #mLyShowcase .ly-row.near {
+  opacity: var(--ly-near) !important;
+  color: rgba(var(--ly-ink), 1) !important;
+}
+
+html[data-theme] .ep-app #lyShowcase .ly-row.ly-past:not(.near):not(.on),
+html[data-theme] .ep-app #mLyShowcase .ly-row.ly-past:not(.near):not(.on) {
+  opacity: var(--ly-far) !important;
+}
+
+html[data-theme] .ep-app #lyShowcase .ly-row.credit,
+html[data-theme] .ep-app #mLyShowcase .ly-row.credit {
+  opacity: 0.12 !important;
+  letter-spacing: 0.22em !important;
+  font-size: calc(12px * var(--ep-font-scale, 1)) !important;
+}
+
+/* ============================================================
+   14. 设置页空间感：每行独立成卡片，行间留白（对齐曲库功能条）
+   不改变分组顺序与页面结构，只调整行距、内边距与分组间距。
+   ============================================================ */
+
+html[data-theme] .ep-app .set-group,
+html[data-theme] .ep-app.ep-mobile-app .set-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: transparent !important;
+  background-image: none !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  margin: 0 0 18px !important;
+  overflow: visible !important;
+}
+
+html[data-theme] .ep-app .set-group-h,
+html[data-theme] .ep-app.ep-mobile-app .set-group-h {
+  padding: 2px 6px !important;
+  border: 0 !important;
+  border-bottom: 0 !important;
+  background: transparent !important;
+}
+
+/* 每一行单独成条：圆角与曲库功能条一致，行与行之间留 8px 空隙。 */
+html[data-theme] .ep-app .set-row,
+html[data-theme] .ep-app.ep-mobile-app .set-row {
+  min-height: 52px;
+  box-sizing: border-box;
+  padding: 15px 16px !important;
+  margin: 0 !important;
+  background: var(--bg2) !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 14px !important;
+  box-shadow: none !important;
+}
+
+html[data-theme] .ep-app .set-row:last-child,
+html[data-theme] .ep-app.ep-mobile-app .set-row:last-child {
+  border: 1px solid var(--line) !important;
+}
+
+/* 设置页底部说明与分页按钮之间再留一点呼吸位。 */
+html[data-theme] .ep-app .set-foot,
+html[data-theme] .ep-app.ep-mobile-app .set-foot {
+  padding: 10px 6px 2px !important;
+}
+
+/* 设置页分页标签与首个分组之间再留一点空白，页面不显得贴顶。 */
+html[data-theme] .ep-app .set-nav + .set-group,
+html[data-theme] .ep-app.ep-mobile-app .set-nav + .set-group {
+  margin-top: 14px !important;
+}
+
+/* ============================================================
+   15. 横版频谱、播放条空间与界面透明度
+   ============================================================ */
+
+/* 横版播放条：左右文字移除后，频谱占满中间整行，控件与旋钮靠右。 */
+html[data-theme] .ep-app .pg-row {
+  grid-template-columns: minmax(0, 1fr) auto auto !important;
+  gap: 12px !important;
+}
+html[data-theme] .ep-app .pg-spec {
+  width: 100% !important;
+  max-width: none !important;
+  justify-self: stretch !important;
+}
+html[data-theme] .ep-app .pg-spec.pp-spec-viz {
+  position: static !important;
+  display: block !important;
+  width: 100% !important;
+  height: 44px !important;
+  padding: 0 2px !important;
+  background: none !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  overflow: visible;
+}
+html[data-theme] .ep-app .pg-spec .pp-spectrum-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* 屏幕方向分段控件铺满行内剩余宽度，三个选项均分整段，横板右侧不再留空白。 */
+html[data-theme] .ep-app .set-row .segmented {
+  width: auto !important;
+  flex: 1 1 auto !important;
+  max-width: none;
+  margin-left: auto !important;
+}
+html[data-theme] .ep-app .set-row .segmented > span {
+  flex: 1 1 0 !important;
+  min-width: 0;
+  justify-content: center;
+  text-align: center;
+}
+
+/* 界面透明度：只把界面底色变透明，文字与控件保持清晰；最低 10%。 */
+html[data-theme='dark'] {
+  --bg1: rgba(13, 13, 13, var(--ep-ui-opacity, 1));
+  --bg2: rgba(20, 20, 20, var(--ep-ui-opacity, 1));
+  --bg3: rgba(26, 26, 26, var(--ep-ui-opacity, 1));
+  --bg4: rgba(36, 36, 36, var(--ep-ui-opacity, 1));
+}
+html[data-theme='light'] {
+  --bg1: rgba(255, 255, 255, var(--ep-ui-opacity, 1));
+  --bg2: rgba(255, 255, 255, var(--ep-ui-opacity, 1));
+  --bg3: rgba(240, 240, 241, var(--ep-ui-opacity, 1));
+  --bg4: rgba(228, 228, 231, var(--ep-ui-opacity, 1));
+}
+
+/* 播放条 / 左右面板 / 当前曲目：浅色主题的设计稿用白色渐变把半透明底色盖住了，
+   这里以更高优先级强制回到主题底色，确保这些区域跟随「界面透明度」。 */
+html[data-theme] .ep-app .page-dock,
+html[data-theme] .ep-app .cx-panel,
+html[data-theme] .ep-app .cx-now {
+  background: var(--bg2) !important;
+  background-image: none !important;
+}
+html[data-theme] .ep-app .page-dock {
+  background: var(--bg1) !important;
+}
+
+/* 竖版播放条与底部导航：底色乘上界面透明度，越低越透出星际背景。 */
+html[data-theme] .ep-app.ep-mobile-app .poster-phone .pp-lower,
+html[data-theme] .ep-app .poster-phone .pp-lower {
+  background: color-mix(in srgb, var(--bg1) 58%, transparent) !important;
+  background-image: none !important;
+}
+html[data-theme='light'] .ep-app.ep-mobile-app .poster-phone .pp-lower {
+  background: color-mix(in srgb, var(--bg1) 66%, transparent) !important;
+}
+html[data-theme] .ep-app.ep-mobile-app .poster-phone .phone-nav,
+html[data-theme] .ep-app .poster-phone .phone-nav {
+  background: color-mix(in srgb, var(--bg1) 62%, transparent) !important;
+  background-image: none !important;
+}
+
+/* 播放列表浮层（竖版队列 / 音效等弹层）同样跟随透明度。 */
+html[data-theme] .ep-app .pp-pop {
+  background: color-mix(in srgb, var(--bg1) 96%, transparent) !important;
+  background-image: none !important;
+}
+
+/* 界面透明度滑杆：2px 细轨 + 11px 圆点，黑白极简。 */
+html[data-theme] .ep-app .ep-opacity-row {
+  gap: 14px !important;
+}
+html[data-theme] .ep-app .ep-opacity-range {
+  flex: 1 1 auto;
+  min-width: 80px;
+  height: 24px;
+  margin: 0;
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  accent-color: var(--t1);
+  cursor: pointer;
+}
+html[data-theme] .ep-app .ep-opacity-range::-webkit-slider-runnable-track {
+  height: 2px;
+  border-radius: 2px;
+  background: var(--line);
+}
+html[data-theme] .ep-app .ep-opacity-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 11px;
+  height: 11px;
+  margin-top: -4.5px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--t1);
+}
+html[data-theme] .ep-app .ep-opacity-value {
+  min-width: 40px;
+  text-align: right;
+  font-family: var(--mono);
+  font-size: calc(11px * var(--ep-font-scale, 1));
+  font-weight: 400;
+  color: var(--t2);
+}
+
+/* ============================================================
+   16. 横版播放页：左右面板放大到红框大小，左右等宽等高
+   ============================================================ */
+
+/* 左侧「当前曲目」与右侧「播放队列」：宽度随视口，高度随屏幕自适应，
+   但底部一定停在播放条上方，任何分辨率下都不会和播放条叠层。 */
+html[data-theme] .ep-app .concept .cx-panel.cx-nav,
+html[data-theme] .ep-app .concept .cx-panel.cx-queue {
+  width: clamp(280px, 20vw, 380px) !important;
+  top: 14% !important;
+  bottom: auto !important;
+  height: min(66%, max(140px, calc(86% - 132px))) !important;
+  max-height: none !important;
+}
+
+/* 当前曲目卡片：封面按面板宽度等比缩放，文字与按钮随屏幕高度收紧，不溢出面板。 */
+html[data-theme] .ep-app .concept .cx-now {
+  gap: 6px !important;
+  padding: 6px 10px 10px !important;
+}
+html[data-theme] .ep-app .concept .cx-now-h {
+  font-size: calc(8px * var(--ep-font-scale, 1)) !important;
+}
+html[data-theme] .ep-app .concept .cx-now-cover {
+  width: min(132px, 46%) !important;
+  height: auto !important;
+  aspect-ratio: 1 / 1;
+  margin-top: 10px;
+  position: relative;
+}
+/* 封面占位 SVG 脱离文档流，避免它的固有比例把卡片撑成长方形。 */
+html[data-theme] .ep-app .concept .cx-now-cover svg {
+  position: absolute;
+  inset: 4px;
+  width: calc(100% - 8px) !important;
+  height: calc(100% - 8px) !important;
+}
+html[data-theme] .ep-app .concept .cx-now-info b {
+  font-size: clamp(13px, calc(1.5vh + 4px), calc(16px * var(--ep-font-scale, 1))) !important;
+}
+html[data-theme] .ep-app .concept .cx-now-info > span {
+  font-size: calc(9px * var(--ep-font-scale, 1)) !important;
+}
+html[data-theme] .ep-app .concept .cx-now-tags .badge,
+html[data-theme] .ep-app .concept .cx-now-tags .chip {
+  font-size: calc(7.5px * var(--ep-font-scale, 1)) !important;
+  padding: 2px 7px !important;
+}
+html[data-theme] .ep-app .concept .cx-now-actions {
+  gap: 6px !important;
+  margin-top: 8px !important;
+}
+html[data-theme] .ep-app .concept .cx-now-actions .btn,
+html[data-theme] .ep-app .concept .cx-now-actions button {
+  min-height: clamp(22px, calc(2.4vh + 6px), 30px);
+  font-size: calc(10px * var(--ep-font-scale, 1)) !important;
+}
+
+/* 屏幕高度不足时（如手机横屏 / 小窗）：卡片更紧凑，操作按钮分三列避免被挤出面板。 */
+@media (max-height: 620px) {
+  html[data-theme] .ep-app .concept .cx-now-h {
+    display: none !important;
+  }
+  html[data-theme] .ep-app .concept .cx-now {
+    gap: 3px !important;
+    padding: 4px 8px 8px !important;
+  }
+  html[data-theme] .ep-app .concept .cx-now-cover {
+    width: min(96px, 50%) !important;
+    margin-top: 2px;
+  }
+  html[data-theme] .ep-app .concept .cx-now-info b {
+    font-size: calc(13px * var(--ep-font-scale, 1)) !important;
+  }
+  html[data-theme] .ep-app .concept .cx-now-actions {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    gap: 3px !important;
+    margin-top: 3px !important;
+  }
+  /* 「队列」不再独占一整行：6 个操作排成两行，矮屏里也完整显示。 */
+  html[data-theme] .ep-app .concept .cx-now-actions .cx-act {
+    grid-column: auto !important;
+    height: 20px !important;
+  }
+  html[data-theme] .ep-app .concept .cx-now-actions .btn,
+  html[data-theme] .ep-app .concept .cx-now-actions button {
+    min-height: 20px;
+    font-size: calc(8.5px * var(--ep-font-scale, 1)) !important;
+  }
+  html[data-theme] .ep-app .concept .cx-qrow {
+    padding: 5px 8px !important;
+  }
+}
+
+/* 播放队列行：标题后追加与竖版一致的音质标签，标题过长时才省略。 */
+html[data-theme] .ep-app .concept .cx-qrow {
+  grid-template-columns: 18px minmax(0, 1fr) 10px !important;
+  gap: 8px !important;
+  padding: 7px 10px !important;
+}
+html[data-theme] .ep-app .concept .cx-qrow .nm {
+  display: flex !important;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+}
+html[data-theme] .ep-app .concept .cx-qrow .nm .tt {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html[data-theme] .ep-app .concept .cx-qrow .q-badges {
+  display: inline-flex;
+  flex: none;
+  gap: 3px;
+}
+html[data-theme] .ep-app .concept .cx-qrow .badge {
+  font-size: calc(7px * var(--ep-font-scale, 1)) !important;
+  font-weight: 600 !important;
+  padding: 1px 5px !important;
+  border-radius: 4px !important;
+  gap: 3px !important;
+  line-height: 1.35;
+}
+html[data-theme] .ep-app .concept .cx-qrow .badge::before {
+  width: 3px;
+  height: 3px;
+}
+
+/* 左右面板的文字与按钮统一跟随主题中性色，去掉设计稿里的蓝调，保持黑白极简。 */
+html[data-theme] .ep-app .concept .cx-panel-h,
+html[data-theme] .ep-app .concept .cx-panel-h small,
+html[data-theme] .ep-app .concept .cx-now-h {
+  color: var(--t3) !important;
+}
+html[data-theme] .ep-app .concept .cx-now-h i {
+  background: var(--t2) !important;
+  box-shadow: none !important;
+}
+html[data-theme] .ep-app .concept .cx-now-info b {
+  color: var(--t1) !important;
+}
+html[data-theme] .ep-app .concept .cx-now-info > span {
+  color: var(--t2) !important;
+}
+html[data-theme] .ep-app .concept .cx-now-actions .btn,
+html[data-theme] .ep-app .concept .cx-now-actions button {
+  color: var(--t2) !important;
+  background: transparent !important;
+  border-color: var(--line2) !important;
+  box-shadow: none !important;
+}
+html[data-theme] .ep-app .concept .cx-now-actions .btn:hover,
+html[data-theme] .ep-app .concept .cx-now-actions button:hover {
+  color: var(--t1) !important;
+  border-color: var(--t2) !important;
+}
+html[data-theme] .ep-app .concept .cx-panel .chip {
+  background: transparent !important;
+  border-color: var(--line2) !important;
+  color: var(--t2) !important;
+  box-shadow: none !important;
+}
+html[data-theme] .ep-app .concept .cx-qrow {
+  color: var(--t2) !important;
+}
+html[data-theme] .ep-app .concept .cx-qrow .n,
+html[data-theme] .ep-app .concept .cx-qrow .chev {
+  color: var(--t3) !important;
+}
+html[data-theme] .ep-app .concept .cx-qrow.on {
+  color: var(--t1) !important;
+  background: rgba(127, 127, 127, 0.16) !important;
+  box-shadow: inset 2px 0 var(--t1) !important;
+}
+
+/* 封面边框与投影同样去掉青色光晕。 */
+html[data-theme] .ep-app .concept .cx-now-cover {
+  background: var(--bg3) !important;
+  border-color: var(--line2) !important;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.32) !important;
+}
+html[data-theme='light'] .ep-app .concept .cx-now-cover {
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.08) !important;
+}
+
+/* 队列头部的「存为歌单 / 清空」：与竖版一致的小号文字按钮。 */
+html[data-theme] .ep-app .concept .cx-panel-h .cx-qact {
+  margin-left: 0 !important;
+  padding: 2px 7px !important;
+  font-size: calc(8px * var(--ep-font-scale, 1)) !important;
+  font-weight: 400 !important;
+  letter-spacing: 0.04em;
+  line-height: 1.6;
+  text-transform: none;
+}
+html[data-theme] .ep-app .concept .cx-panel-h .cx-qact + .cx-qact {
+  margin-left: 4px !important;
+}

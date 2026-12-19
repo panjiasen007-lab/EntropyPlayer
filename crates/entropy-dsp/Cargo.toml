@@ -1,0 +1,9 @@
+[package]
+name = "entropy-dsp"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "Entropy Player 31 段 EQ 频点、增益校验与预设（系数预计算占位）"
+
+[dependencies]
+entropy-core = { path = "../entropy-core" }

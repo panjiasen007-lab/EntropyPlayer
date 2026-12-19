@@ -1,0 +1,48 @@
+[package]
+name = "entropy-player"
+version = "1.0.0"
+edition = "2021"
+description = "Entropy Player — Tauri 2 桌面壳层"
+
+[lib]
+name = "entropy_player_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+entropy-core = { path = "../crates/entropy-core" }
+entropy-engine = { path = "../crates/entropy-engine" }
+entropy-ipc = { path = "../crates/entropy-ipc" }
+entropy-decoder = { path = "../crates/entropy-decoder" }
+entropy-output = { path = "../crates/entropy-output" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# 0.43 使用 libsqlite3-sys >= 0.40，修复 RUSTSEC-2026-0459（SQLite CVE）。
+rusqlite = { version = "0.43", features = ["bundled"] }
+base64 = "0.22"
+# 曲库列表封面缩略图：避免把数 MB 的原始封面经 IPC 传给 WebView。
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+ureq = "2"
+encoding_rs = "0.8"
+# 标签读写：支持 FLAC / MP3 / M4A / WAV / AIFF / DSF 等容器，用于标签编辑写回源文件。
+lofty = "0.21"
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+rfd = "0.15"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+
+# 调试构建也裁剪调试符号：Android APK 解压体积从约 180 MB 降到约 40 MB。
+[profile.dev]
+strip = "debuginfo"
+
+# wry 0.58 在主线程繁忙时（冷启动 / 从桌面返回重建 WebView）会因
+# MainPipe 的 10 秒超时后仍向已释放的通道 send 而 panic（SendError），
+# 直接 abort 进程，表现为应用闪退。这里使用打补丁的本地副本：
+# 发送失败时忽略错误，不再 unwrap。
+[patch.crates-io]
+wry = { path = "vendor/wry" }

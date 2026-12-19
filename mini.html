@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark" />
+  <title>Entropy Player · 迷你条</title>
+</head>
+<body>
+  <div class="mini" data-tauri-drag-region>
+    <span class="cover" id="cover" title="打开主窗口">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M9 18V5.6a1 1 0 0 1 .8-1L18 3v13.4"></path>
+        <circle cx="6.6" cy="18" r="2.4"></circle>
+        <circle cx="15.6" cy="16.4" r="2.4"></circle>
+      </svg>
+    </span>
+    <span class="meta" id="meta" title="打开主窗口">
+      <b id="title">未在播放</b>
+      <span id="artist">Entropy Player</span>
+    </span>
+    <span class="progress" id="progress" role="slider" aria-label="播放进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+      <i id="fill"></i>
+    </span>
+    <span class="time" id="time">0:00</span>
+    <button type="button" id="prev" aria-label="上一曲" title="上一曲">
+      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5h2v14H7zM19 5v14l-9.5-7z"></path></svg>
+    </button>
+    <button type="button" id="toggle" aria-label="播放 / 暂停" title="播放 / 暂停" class="primary">
+      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path id="toggle-icon" d="M8 5v14l11-7z"></path></svg>
+    </button>
+    <button type="button" id="next" aria-label="下一曲" title="下一曲">
+      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M15 5h2v14h-2zM5 5v14l9.5-7z"></path></svg>
+    </button>
+    <button type="button" id="close" aria-label="关闭迷你条" title="关闭迷你条">×</button>
+  </div>
+  <script type="module" src="/src/mini.ts"></script>
+</body>
+</html>
