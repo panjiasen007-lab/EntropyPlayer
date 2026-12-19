@@ -11,7 +11,7 @@
 
 ## 功能特性
 
-- **高保真输出**：Windows WASAPI（共享 / 独占）、Android AAudio（Oboe）、自研 USB 直驱等时传输，支持采样率跟随与 DSD → PCM / 原生输出。
+- **高保真输出**：Android AAudio（Oboe）、自研 USB 直驱等时传输，支持采样率跟随与 DSD → PCM / 原生输出。
 - **格式支持**：FLAC / WAV / AIFF / APE / WavPack / DSF / DFF / SACD ISO（逐轨展开）/ CUE / MP3 / AAC / OGG 等，MQA 识别与直通策略。
 - **本地曲库**：多目录扫描、SQLite 索引、封面与歌词读取、歌单、最近添加、格式与解码能力探测。
 - **音频处理**：31 段 EQ、淡入淡出与无缝衔接、音量增益、睡眠定时。
@@ -25,7 +25,7 @@
 | --- | --- |
 | 桌面 / 移动壳层 | Tauri 2.13 |
 | 音频内核 | Rust（自定义 `entropy-*` crates） |
-| 输出后端 | WASAPI / cpal / Oboe（AAudio）/ USB 直驱 |
+| 输出后端 | cpal / Oboe（AAudio）/ USB 直驱 |
 | 解码 | FFmpeg（内置 ffmpeg / ffprobe）、lofty 标签 |
 | 界面 | 原生 TypeScript + Vite 6 + CSS |
 | 安卓原生 | Kotlin 插件（媒体会话、屏幕方向、USB、音频路由） |
@@ -87,7 +87,7 @@ A cross-platform, high-fidelity local music player built with **Tauri 2 + Rust**
 
 ## Features
 
-- **High-fidelity output**: Windows WASAPI (shared / exclusive), Android AAudio (Oboe), custom USB direct isochronous transfer, sample-rate following, DSD → PCM / native DSD output.
+- **High-fidelity output**: Android AAudio (Oboe), custom USB direct isochronous transfer, sample-rate following, DSD → PCM / native DSD output.
 - **Formats**: FLAC / WAV / AIFF / APE / WavPack / DSF / DFF / SACD ISO (per-track expansion) / CUE / MP3 / AAC / OGG, with MQA detection and passthrough policies.
 - **Local library**: multi-folder scanning, SQLite index, covers and lyrics, playlists, recently added, format/capability probing.
 - **Audio processing**: 31-band EQ, fade in/out and gapless playback, gain, sleep timer.
@@ -101,7 +101,7 @@ A cross-platform, high-fidelity local music player built with **Tauri 2 + Rust**
 | --- | --- |
 | Shell | Tauri 2.13 |
 | Audio core | Rust (`entropy-*` crates) |
-| Output backend | WASAPI / cpal / Oboe (AAudio) / USB direct |
+| Output backend | cpal / Oboe (AAudio) / USB direct |
 | Decoding | FFmpeg (bundled ffmpeg / ffprobe), lofty tags |
 | UI | Vanilla TypeScript + Vite 6 + CSS |
 | Android native | Kotlin plugins (media session, screen orientation, USB, audio routing) |
