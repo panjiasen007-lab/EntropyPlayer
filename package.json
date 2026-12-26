@@ -1,7 +1,7 @@
 {
   "name": "entropy-player",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Entropy Player / 混沌音乐 — 全平台高保真本地曲库播放器 UI 与内核骨架",
   "type": "module",
   "scripts": {

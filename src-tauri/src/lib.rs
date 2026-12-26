@@ -28,6 +28,8 @@ const AUDIO_EXTENSIONS: &[&str] = &[
     "aif", "cue", "wma", "mka", "mpc", "tta", "oga", "aifc", "m4b", "dxd",
 ];
 
+mod dlna;
+mod lan;
 mod library_db;
 mod tag_writer;
 mod usb_direct;
@@ -147,8 +149,16 @@ fn stable_track_id(path: &str) -> String {
 }
 
 /// 曲目是否具备可播放的路径与时长。
+///
+/// 局域网媒体通过本机 HTTP 流代理播放，URL 不做本地文件检查。
 fn track_is_playable(track: &Track) -> bool {
-    !track.path.is_empty() && Path::new(&track.path).is_file()
+    if track.path.is_empty() {
+        return false;
+    }
+    if track.path.starts_with("http://") || track.path.starts_with("https://") {
+        return true;
+    }
+    Path::new(&track.path).is_file()
 }
 
 /// 把 SACD ISO 曲目表展开为逐轨条目（只读；播放时才展开 DSD 数据）。
@@ -280,6 +290,8 @@ fn sync_audio(engine: &mut Engine, audio: &AudioHandle, force_reload: bool) {
     let cue_start = track.cue_start_ms.unwrap_or(0);
     let target = cue_start + engine.position_ms;
     let path_string = path.to_string_lossy().to_string();
+    // 局域网媒体走 HTTP 流代理：USB 直驱需要真实文件路径，远程曲目一律走共享输出。
+    let remote_stream = path_string.starts_with("http://") || path_string.starts_with("https://");
     #[cfg(not(target_os = "android"))]
     let dsd_shared = engine.config.output_mode == OutputMode::Shared;
     #[cfg(not(target_os = "android"))]
@@ -298,7 +310,7 @@ fn sync_audio(engine: &mut Engine, audio: &AudioHandle, force_reload: bool) {
     #[cfg(target_os = "android")]
     let direct_key = format!("{}@{}", track.id, track.cue_start_ms.unwrap_or(0));
     #[cfg(target_os = "android")]
-    if usb_direct::enabled() && usb_direct::preflight(&direct_key) {
+    if !remote_stream && usb_direct::enabled() && usb_direct::preflight(&direct_key) {
         // 先彻底关闭共享流，避免系统混音与 USB 直驱同时占用同一 DAC。
         audio.close_stream();
         let is_dsd = track.format.is_dsd;
@@ -1476,6 +1488,242 @@ fn pick_and_open(state: State<'_, AppState>) -> Option<String> {
 #[tauri::command(async)]
 fn pick_and_open(_state: State<'_, AppState>) -> Option<String> {
     None
+}
+
+/* ---------------- 局域网媒体（NAS / WebDAV / SMB） ---------------- */
+
+/// 局域网服务器的稳定曲目 id：同一服务器 + 路径每次启动保持一致。
+fn lan_track_id(server_id: &str, path: &str) -> String {
+    let base = stable_track_id(&format!("{server_id}:{path}"));
+    format!("lan-{}", &base[5..])
+}
+
+fn lan_error(message: &str) -> String {
+    entropy_ipc::error_json(&EngineError::new(ErrorCode::PathUnreadable, message))
+}
+
+/// 远程曲目默认元数据（未探测前）：按扩展名给一个保守的 PCM 规格。
+fn lan_default_track(id: &str, server_id: &str, remote_path: &str, url: &str) -> Track {
+    let name = Path::new(remote_path)
+        .file_name()
+        .map(|value| value.to_string_lossy().to_string())
+        .unwrap_or_else(|| remote_path.to_string());
+    let title = Path::new(&name)
+        .file_stem()
+        .map(|value| value.to_string_lossy().to_string())
+        .unwrap_or_else(|| name.clone());
+    let container = Path::new(&name)
+        .extension()
+        .map(|value| value.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let _ = server_id;
+    let format = AudioFormat {
+        container,
+        codec: String::new(),
+        sample_rate: 44_100,
+        bit_depth: 16,
+        channels: 2,
+        is_dsd: false,
+        dsd_rate: None,
+        bitrate: None,
+        lossless: true,
+    };
+    let mut track = Track::new(id, &title, "", "", 0, format);
+    track.path = url.to_string();
+    track
+}
+
+#[tauri::command]
+fn lan_servers() -> String {
+    lan::servers_json()
+}
+
+#[tauri::command(async)]
+fn lan_add_server(payload: String) -> String {
+    match lan::add_server(&payload) {
+        Ok(server) => format!(
+            "{{\"ok\":true,\"id\":{},\"name\":{}}}",
+            entropy_ipc::json_string(&server.id),
+            entropy_ipc::json_string(&server.name)
+        ),
+        Err(message) => format!("{{\"ok\":false,\"message\":{}}}", entropy_ipc::json_string(&message)),
+    }
+}
+
+#[tauri::command(async)]
+fn lan_remove_server(id: String) -> String {
+    match lan::remove_server(&id) {
+        Ok(()) => "{\"ok\":true}".into(),
+        Err(message) => format!("{{\"ok\":false,\"message\":{}}}", entropy_ipc::json_string(&message)),
+    }
+}
+
+#[tauri::command(async)]
+fn lan_list(server_id: String, path: String) -> String {
+    match lan::list(&server_id, &path) {
+        Ok(entries) => {
+            let items: Vec<String> = entries
+                .iter()
+                .map(|entry| {
+                    format!(
+                        "{{\"name\":{},\"path\":{},\"isDir\":{},\"size\":{}}}",
+                        entropy_ipc::json_string(&entry.name),
+                        entropy_ipc::json_string(&entry.path),
+                        entry.is_dir,
+                        entry.size
+                    )
+                })
+                .collect();
+            format!("{{\"ok\":true,\"entries\":[{}]}}", items.join(","))
+        }
+        Err(message) => format!("{{\"ok\":false,\"message\":{}}}", entropy_ipc::json_string(&message)),
+    }
+}
+
+/// 播放局域网目录中的一首歌：注册整目录为播放队列，当前曲目做完整探测。
+#[tauri::command(async)]
+fn lan_play(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    server_id: String,
+    paths: Vec<String>,
+    start: usize,
+) -> String {
+    if paths.is_empty() {
+        return lan_error("没有可播放的歌曲");
+    }
+    let start = start.min(paths.len() - 1);
+    // 先把所有路径注册成流代理 URL：探测线程与播放共用，避免重复建 token。
+    let mut urls = Vec::with_capacity(paths.len());
+    for remote_path in &paths {
+        match lan::prepare_stream(&server_id, remote_path) {
+            Ok(url) => urls.push(url),
+            Err(message) => return lan_error(&message),
+        }
+    }
+    let current_url = urls[start].clone();
+    let current_id = lan_track_id(&server_id, &paths[start]);
+    // 当前曲目先探测：拿到真实采样率 / 位深 / 时长后再开流。
+    let current_track = match probe(&current_url) {
+        Ok(info) => info.to_track(&current_id, &current_url),
+        Err(error) => return decode_error(&error),
+    };
+    let audio = state.audio();
+    let mut engine = state.engine();
+    let mut ids: Vec<String> = Vec::with_capacity(paths.len());
+    for (index, remote_path) in paths.iter().enumerate() {
+        let id = lan_track_id(&server_id, remote_path);
+        if index != start {
+            engine.insert_external_track(lan_default_track(
+                &id,
+                &server_id,
+                remote_path,
+                &urls[index],
+            ));
+        }
+        ids.push(id);
+    }
+    engine.insert_external_track(current_track);
+    if ids.len() > 1 {
+        let _ = engine.set_queue(&ids, Some(&ids[start]));
+    }
+    let params = format!(
+        "{{\"track_id\":{}}}",
+        entropy_ipc::json_string(&ids[start])
+    );
+    let response = entropy_ipc::dispatch(&mut engine, "engine.open", &params);
+    if is_ok_envelope(&response) {
+        if let Some(audio) = audio {
+            sync_audio(&mut engine, &audio, true);
+        }
+    }
+    drop(engine);
+    // 后台补齐其余曲目的真实规格：自动切歌时按正确采样率开流。
+    if paths.len() > 1 {
+        let handle = app.clone();
+        let server = server_id.clone();
+        let list = paths.clone();
+        let url_list = urls.clone();
+        std::thread::spawn(move || {
+            // 从当前曲目的下一首开始补探测：自动切歌最可能先用到下一首，
+            // 按顺序探测能最大化「切歌时规格已就绪」的概率。
+            let total = list.len();
+            let order = (1..total).map(|offset| (start + offset) % total);
+            for index in order {
+                if index == start {
+                    continue;
+                }
+                let Some(url) = url_list.get(index) else { continue };
+                let Ok(info) = probe(url) else { continue };
+                let id = lan_track_id(&server, &list[index]);
+                let state = handle.state::<AppState>();
+                let audio = state.audio();
+                let mut engine = state.engine();
+                let playing_id = engine.current_track().map(|track| track.id.clone());
+                engine.insert_external_track(info.to_track(&id, url));
+                if playing_id.as_deref() == Some(id.as_str())
+                    && engine.state == PlaybackState::Playing
+                {
+                    if let Some(audio) = audio {
+                        sync_audio(&mut engine, &audio, true);
+                    }
+                }
+            }
+        });
+    }
+    response
+}
+
+/* ---------------- DLNA 投送 ---------------- */
+
+/// 搜索局域网内的 DLNA 渲染器（电视 / 音箱 / 功放）。
+#[tauri::command(async)]
+fn dlna_discover() -> String {
+    let devices = dlna::discover(3000);
+    let items: Vec<String> = devices
+        .iter()
+        .map(|device| {
+            format!(
+                "{{\"name\":{},\"controlUrl\":{},\"location\":{}}}",
+                entropy_ipc::json_string(&device.name),
+                entropy_ipc::json_string(&device.control_url),
+                entropy_ipc::json_string(&device.location)
+            )
+        })
+        .collect();
+    format!("{{\"ok\":true,\"devices\":[{}]}}", items.join(","))
+}
+
+/// 把当前曲目推送到指定 DLNA 渲染器并开始播放。
+#[tauri::command(async)]
+fn dlna_cast(state: State<'_, AppState>, control_url: String, title: String) -> String {
+    let (path, fallback_title) = {
+        let engine = state.engine();
+        match engine.current_track() {
+            Some(track) => (track.path.clone(), track.title.clone()),
+            None => return lan_error("请先播放一首歌，再推送到 DLNA 设备"),
+        }
+    };
+    let url = match lan::lan_url_for(&path) {
+        Ok(url) => url,
+        Err(message) => return lan_error(&message),
+    };
+    let name = if title.trim().is_empty() {
+        fallback_title
+    } else {
+        title
+    };
+    if let Err(message) = dlna::cast(&control_url, &url, &name) {
+        return lan_error(&message);
+    }
+    // 推送成功后暂停本地输出：避免本机与渲染器同时出声。
+    let audio = state.audio();
+    let mut engine = state.engine();
+    let _ = engine.pause();
+    if let Some(audio) = audio {
+        sync_audio(&mut engine, &audio, false);
+    }
+    "{\"ok\":true}".into()
 }
 
 /* ---------------- 曲库：真实导入与目录扫描 ---------------- */
@@ -3509,6 +3757,94 @@ fn default_browse_root() -> PathBuf {
     }
 }
 
+/// 列出可用的存储卷（安卓：内部存储 / SD 卡 / U 盘；桌面返回空）。
+///
+/// 安卓 11+ 的「所有文件访问权限」覆盖可移动存储，但应用内目录浏览器默认从
+/// `/storage/emulated/0` 起步，用户很难自己找到 `/storage/XXXX-XXXX` 的 SD 卡。
+/// 这里直接枚举卷，供扫描页一键跳转。
+#[cfg(target_os = "android")]
+fn android_volumes() -> Vec<(String, String, bool)> {
+    let mut items: Vec<(String, String, bool)> = Vec::new();
+    let internal = PathBuf::from("/storage/emulated/0");
+    if internal.is_dir() {
+        items.push(("内部存储".into(), internal.display().to_string(), false));
+    }
+    // `/storage` 本身是 550 media_rw：普通应用连目录都无法列举，
+    // 因此不能靠 read_dir("/storage") 找 SD 卡 / U 盘，改读 mountinfo。
+    let mut fuse_names: Vec<String> = Vec::new();
+    let mut raw_names: Vec<String> = Vec::new();
+    if let Ok(mounts) = std::fs::read_to_string("/proc/self/mountinfo") {
+        for line in mounts.lines() {
+            // 字段依次为 id parent major:minor root mount_point ...
+            let Some(mount_point) = line.split_whitespace().nth(4) else {
+                continue;
+            };
+            let entry = if let Some(name) = mount_point.strip_prefix("/storage/") {
+                Some((name, &mut fuse_names))
+            } else {
+                mount_point
+                    .strip_prefix("/mnt/media_rw/")
+                    .map(|name| (name, &mut raw_names))
+            };
+            let Some((name, bucket)) = entry else {
+                continue;
+            };
+            let name = name.trim_matches('/').to_string();
+            if name.is_empty()
+                || name.contains('/')
+                || name.starts_with('.')
+                || matches!(name.as_str(), "emulated" | "self" | "runtime" | "expand")
+            {
+                continue;
+            }
+            if !bucket.iter().any(|existing| existing == &name) {
+                bucket.push(name);
+            }
+        }
+    }
+    for name in fuse_names {
+        items.push((
+            format!("SD 卡 / U 盘（{name}）"),
+            format!("/storage/{name}"),
+            true,
+        ));
+    }
+    for name in raw_names {
+        // 只有原始挂载点、没有 /storage 视图时回落到 /mnt/media_rw。
+        if items.iter().any(|(_, path, _)| *path == format!("/storage/{name}")) {
+            continue;
+        }
+        items.push((
+            format!("SD 卡 / U 盘（{name}）"),
+            format!("/mnt/media_rw/{name}"),
+            true,
+        ));
+    }
+    items
+}
+
+#[tauri::command(async)]
+fn storage_volumes() -> String {
+    #[allow(unused_mut)]
+    let mut items: Vec<(String, String, bool)> = Vec::new();
+    #[cfg(target_os = "android")]
+    {
+        items = android_volumes();
+    }
+    let payload: Vec<String> = items
+        .iter()
+        .map(|(name, path, removable)| {
+            format!(
+                "{{\"name\":{},\"path\":{},\"removable\":{}}}",
+                entropy_ipc::json_string(name),
+                entropy_ipc::json_string(path),
+                removable
+            )
+        })
+        .collect();
+    format!("{{\"ok\":true,\"volumes\":[{}]}}", payload.join(","))
+}
+
 /// 列出目录下的子文件夹，供手机端选择扫描目录。
 #[tauri::command(async)]
 fn list_directories(path: Option<String>) -> String {
@@ -3691,7 +4027,15 @@ pub fn run() {
             http_post_json,
             save_text_file,
             pick_directory,
-            list_directories
+            list_directories,
+            storage_volumes,
+            lan_servers,
+            lan_add_server,
+            lan_remove_server,
+            lan_list,
+            lan_play,
+            dlna_discover,
+            dlna_cast
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -3706,6 +4050,8 @@ pub fn run() {
             // 曲库索引持久化到 SQLite：启动直接加载，前端不再解析/回传整库 JSON。
             if let Ok(data_dir) = app.path().app_data_dir() {
                 let _ = std::fs::create_dir_all(&data_dir);
+                // 局域网媒体：启动流代理与 SMB 工作线程，并加载已保存的服务器。
+                lan::init(data_dir.clone());
                 match LibraryDb::open(&data_dir.join("library.sqlite3")) {
                     Ok(db) => {
                         let restored = db.all();
@@ -3960,6 +4306,14 @@ pub fn run() {
                 tauri::RunEvent::ActivityRequested { activity_id, .. } => {
                     attach_main_webview(app_handle, activity_id);
                 }
+                // 回到前台：部分 OEM 会保留系统启动图直到窗口被主动显示一次，
+                // 这里统一 show + focus，避免「卡在载入界面，点一下才进去」。
+                tauri::RunEvent::Resumed => {
+                    if let Some(window) = app_handle.get_webview_window("main") {
+                        let _ = window.show();
+                        let _ = window.set_focus();
+                    }
+                }
                 _ => {}
             }
         });
@@ -3985,8 +4339,9 @@ fn attach_main_webview(app: &tauri::AppHandle, activity_id: i32) {
     std::thread::spawn(move || {
         let attached = (|| {
             for attempt in 0..20u32 {
+                // 首次稍等，让新活动完成 resume，避免 WebView 挂在尚未可见的窗口上。
                 std::thread::sleep(std::time::Duration::from_millis(if attempt == 0 {
-                    80
+                    200
                 } else {
                     250
                 }));
@@ -4003,7 +4358,9 @@ fn attach_main_webview(app: &tauri::AppHandle, activity_id: i32) {
                     let built = tauri::WebviewWindowBuilder::from_config(&inner, &config)
                         .and_then(|builder| builder.activity_id(activity_id).build());
                     match built {
-                        Ok(_) => {
+                        Ok(window) => {
+                            let _ = window.show();
+                            let _ = window.set_focus();
                             let _ = tx.send(true);
                         }
                         Err(error) => {
@@ -4023,6 +4380,18 @@ fn attach_main_webview(app: &tauri::AppHandle, activity_id: i32) {
         })();
         if !attached {
             eprintln!("[android] 主窗口多次挂载失败，放弃本次重建");
+        } else {
+            // 活动重建后部分 OEM 会短暂保留系统启动图：连续主动 show 数次，确保内容真正显示。
+            for _ in 0..3 {
+                std::thread::sleep(std::time::Duration::from_millis(260));
+                let inner = handle.clone();
+                let _ = handle.run_on_main_thread(move || {
+                    if let Some(window) = inner.get_webview_window("main") {
+                        let _ = window.show();
+                        let _ = window.set_focus();
+                    }
+                });
+            }
         }
         ATTACH_IN_FLIGHT.store(false, Ordering::SeqCst);
     });

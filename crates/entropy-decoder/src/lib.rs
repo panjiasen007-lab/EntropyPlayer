@@ -408,16 +408,23 @@ pub fn parse_probe(raw: &str) -> ProbeInfo {
 
 /// 探测单个音频文件：优先读取容器头 / 标签块（毫秒级），
 /// 不支持的格式再回退 ffprobe，保证兼容性。
+///
+/// 支持 `http://` / `https://` 远程地址（局域网 / NAS 流代理），
+/// 此时直接交给 ffprobe 读取，不做本地文件检查。
 pub fn probe(path: impl AsRef<Path>) -> Result<ProbeInfo, DecodeError> {
     let path = path.as_ref();
-    if !path.is_file() {
+    let display = path.display().to_string();
+    let remote = display.starts_with("http://") || display.starts_with("https://");
+    if !remote && !path.is_file() {
         return Err(DecodeError::new(
             ErrorCode::PathUnreadable,
-            format!("文件不存在或不可读：{}", path.display()),
+            format!("文件不存在或不可读：{display}"),
         ));
     }
-    if let Some(info) = fast::probe(path) {
-        return Ok(info);
+    if !remote {
+        if let Some(info) = fast::probe(path) {
+            return Ok(info);
+        }
     }
     let tools = locate()?;
     let output = Command::new(&tools.ffprobe)

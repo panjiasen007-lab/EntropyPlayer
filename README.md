@@ -7,17 +7,19 @@
 ## 下载
 
 - 最新安装包：[Releases](https://github.com/panjiasen007-lab/EntropyPlayer/releases)
-- 当前版本：`EntropyPlayer-v1.0-Android.apk`（arm64-v8a + x86_64，Android 7.0+）
+- 当前版本：`EntropyPlayer-v1.1-Android.apk`（arm64-v8a + x86_64，Android 7.0+）
 
 ## 功能特性
 
 - **高保真输出**：Android AAudio（Oboe）、自研 USB 直驱等时传输，支持采样率跟随与 DSD → PCM / 原生输出。
 - **格式支持**：FLAC / WAV / AIFF / APE / WavPack / DSF / DFF / SACD ISO（逐轨展开）/ CUE / MP3 / AAC / OGG 等，MQA 识别与直通策略。
-- **本地曲库**：多目录扫描、SQLite 索引、封面与歌词读取、歌单、最近添加、格式与解码能力探测。
+- **本地曲库**：多目录扫描、SQLite 索引、封面与歌词读取、歌单、最近添加、格式与解码能力探测；扫描页可直接切换内部存储 / SD 卡 / U 盘。
+- **局域网多媒体**：自动发现并连接 NAS / 文件服务器（WebDAV、SMB），可添加多台；每台服务器独立浏览与播放队列，支持整目录播放、切歌与拖动进度，与本地曲库互不干扰。
+- **DLNA 推送**：搜索同一局域网内的电视 / 音箱 / 功放，把当前歌曲推送到渲染器播放（本机自动暂停）。
 - **音频处理**：31 段 EQ、淡入淡出与无缝衔接、音量增益、睡眠定时。
 - **播放模式**：顺序 / 列表循环 / 单曲循环 / 随机（洗牌袋 + 播放历史，「上一曲」按实际路径回退）。
 - **界面**：横竖版自适应布局、深浅主题、界面透明度（默认 90%）、字号比例、星际动效、实时频谱与逐行歌词。
-- **安卓适配**：前台媒体服务 + MediaSession 锁屏 / 通知媒体卡、后台持续播放、通知权限申请、电池优化引导、返回键回桌面保持后台、进程被回收后重进自动接续播放。
+- **安卓适配**：前台媒体服务 + MediaSession 锁屏 / 通知媒体卡、后台持续播放、通知权限申请、电池优化引导、返回键回桌面保持后台、进程被回收后重进自动接续播放；切歌前自动淡出，避免上一首尾部残留噪声。
 
 ## 技术栈
 
@@ -83,17 +85,19 @@ A cross-platform, high-fidelity local music player built with **Tauri 2 + Rust**
 ## Download
 
 - Latest build: [Releases](https://github.com/panjiasen007-lab/EntropyPlayer/releases)
-- Current version: `EntropyPlayer-v1.0-Android.apk` (arm64-v8a + x86_64, Android 7.0+)
+- Current version: `EntropyPlayer-v1.1-Android.apk` (arm64-v8a + x86_64, Android 7.0+)
 
 ## Features
 
 - **High-fidelity output**: Android AAudio (Oboe), custom USB direct isochronous transfer, sample-rate following, DSD → PCM / native DSD output.
 - **Formats**: FLAC / WAV / AIFF / APE / WavPack / DSF / DFF / SACD ISO (per-track expansion) / CUE / MP3 / AAC / OGG, with MQA detection and passthrough policies.
-- **Local library**: multi-folder scanning, SQLite index, covers and lyrics, playlists, recently added, format/capability probing.
+- **Local library**: multi-folder scanning, SQLite index, covers and lyrics, playlists, recently added, format/capability probing; the scan page can switch between internal storage, SD card and USB drives.
+- **LAN media**: connect to NAS / file servers over WebDAV or SMB, add multiple servers, each with its own browser and playback queue; whole-folder play, track switching and seeking work like local files.
+- **DLNA casting**: discover TVs / speakers / amplifiers on the same LAN and push the current track to them (local playback pauses automatically).
 - **Audio processing**: 31-band EQ, fade in/out and gapless playback, gain, sleep timer.
 - **Playback modes**: sequential / repeat all / repeat one / shuffle (shuffle bag + history, so “previous” follows the actual path).
 - **Interface**: responsive landscape/portrait layouts, light/dark themes, UI opacity (default 90%), font scale, interstellar motion, real-time spectrum and line-synced lyrics.
-- **Android**: foreground media service with MediaSession lock-screen / notification card, continued background playback, notification permission request, battery-optimization guidance, back key returns to home, seamless resume after the activity is reclaimed.
+- **Android**: foreground media service with MediaSession lock-screen / notification card, continued background playback, notification permission request, battery-optimization guidance, back key returns to home, seamless resume after the activity is reclaimed; tracks fade out before switching to avoid residual noise.
 
 ## Tech stack
 

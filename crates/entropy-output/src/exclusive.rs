@@ -1035,10 +1035,14 @@ fn spawn_decoder(
                         if !alive.load(Ordering::Acquire) {
                             break;
                         }
-                        queue
+                        // 在队列锁内复核 alive：避免切歌清空缓冲后又写入上一首的残留字节。
+                        let mut sink = queue
                             .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner())
-                            .extend(&buffer[..size]);
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        if !alive.load(Ordering::Acquire) {
+                            break;
+                        }
+                        sink.extend(&buffer[..size]);
                     }
                     Err(_) => {
                         eof.store(true, Ordering::SeqCst);
@@ -1094,10 +1098,14 @@ fn spawn_dsd_reader(
                         if !alive.load(Ordering::Acquire) {
                             break;
                         }
-                        queue
+                        // 在队列锁内复核 alive，避免旧一代的数据混进新曲目的开头。
+                        let mut sink = queue
                             .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner())
-                            .extend(&packed);
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        if !alive.load(Ordering::Acquire) {
+                            break;
+                        }
+                        sink.extend(&packed);
                     }
                     Ok(false) => {
                         eof.store(true, Ordering::SeqCst);

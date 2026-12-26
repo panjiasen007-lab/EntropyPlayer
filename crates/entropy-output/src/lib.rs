@@ -131,6 +131,8 @@ struct Shared {
     eq: Mutex<Arc<EqConfig>>,
     eq_reset: AtomicBool,
     fade_reset: AtomicBool,
+    /// 切歌 / 停止前的快速淡出：为 true 时按 8 ms 速率降低输出，避免硬切产生爆音。
+    switch_fade: AtomicBool,
     loaded_path: Mutex<Option<String>>,
     /// 实际开流参数：共享后端启动时写入，独占线程打开成功后覆盖。
     shared_rate: AtomicU32,
@@ -167,6 +169,7 @@ impl Shared {
             eq: Mutex::new(Arc::new(EqConfig::default())),
             eq_reset: AtomicBool::new(false),
             fade_reset: AtomicBool::new(false),
+            switch_fade: AtomicBool::new(false),
             loaded_path: Mutex::new(None),
             shared_rate: AtomicU32::new(48_000),
             shared_bits: AtomicU32::new(16),
@@ -856,6 +859,8 @@ fn audio_thread(
                 preferred_rate,
                 ack,
             }) => {
+                // 切歌前先快速淡出：旧流不硬切，避免尾部爆音。
+                fade_out_before_switch(&shared);
                 // 逐级尝试开流：源采样率 → 设备默认配置 → 48 kHz / 44.1 kHz。
                 // 每一级失败都记录原因；全部失败时把原因串一起返回，绝不静默。
                 let mut attempts: Vec<String> = Vec::new();
@@ -1043,6 +1048,7 @@ fn audio_thread(
                 }
             }
             Ok(AudioCommand::Stop) => {
+                fade_out_before_switch(&shared);
                 generation += 1;
                 shared.generation.store(generation, Ordering::SeqCst);
                 kill_child(&mut child);
@@ -1101,6 +1107,7 @@ fn audio_thread(
                 }
             }
             Ok(AudioCommand::CloseStream(ack)) => {
+                fade_out_before_switch(&shared);
                 generation += 1;
                 shared.generation.store(generation, Ordering::SeqCst);
                 kill_child(&mut child);
@@ -1241,8 +1248,14 @@ where
                     fade = 0.0;
                 }
                 let gain = f32::from_bits(shared.gain_bits.load(Ordering::Relaxed));
+                // 切歌 / 停止前用 8 ms 快速淡出；正常播放 / 暂停沿用用户淡入淡出时长。
                 // 用户可配置的淡入淡出：0 时仍保留 3 ms 防爆音。
-                let fade_ms = shared.fade_ms.load(Ordering::Relaxed).min(3000).max(3);
+                let switching = shared.switch_fade.load(Ordering::Relaxed);
+                let fade_ms = if switching {
+                    8
+                } else {
+                    shared.fade_ms.load(Ordering::Relaxed).min(3000).max(3)
+                };
                 let fade_step = 1.0 / ((fade_ms as f64 / 1000.0) * stream_rate).max(1.0);
                 let mut queue = buffer
                     .lock()
@@ -1252,10 +1265,11 @@ where
                 let mut mono: Vec<f32> = Vec::with_capacity(SPECTRUM_WINDOW);
                 for frame in data.chunks_mut(channels) {
                     let has_data = queue.len() >= channels;
-                    let audible = if has_data && playing {
+                    let audible = if has_data && playing && !switching {
                         fade = (fade + fade_step).min(1.0);
                         true
-                    } else if has_data && !playing && fade > 0.0 {
+                    } else if has_data && fade > 0.0 {
+                        // 暂停或切歌淡出：继续消费缓冲，把音量平滑收到底再停。
                         fade = (fade - fade_step).max(0.0);
                         true
                     } else {
@@ -1403,6 +1417,9 @@ fn spawn_reader(
         .name("entropy-decode".into())
         .spawn(move || {
             let mut bytes = vec![0u8; 16 * 1024];
+            // 跨次 read 的残留字节：read 可能截断在一个 f32 中间，直接丢弃会让后续
+            // 采样整体错位（左右声道交换 / 白噪声），必须先拼上再按 4 字节切分。
+            let mut carry: Vec<u8> = Vec::with_capacity(4);
             loop {
                 if shared.generation.load(Ordering::Acquire) != generation {
                     break;
@@ -1413,10 +1430,19 @@ fn spawn_reader(
                         break;
                     }
                     Ok(size) => {
-                        let mut samples = Vec::with_capacity(size / 4);
-                        for chunk in bytes[..size].chunks_exact(4) {
+                        let mut data = Vec::with_capacity(carry.len() + size);
+                        data.extend_from_slice(&carry);
+                        data.extend_from_slice(&bytes[..size]);
+                        let usable = data.len() / 4 * 4;
+                        carry.clear();
+                        carry.extend_from_slice(&data[usable..]);
+                        let mut samples = Vec::with_capacity(usable / 4);
+                        for chunk in data[..usable].chunks_exact(4) {
                             samples
                                 .push(f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+                        }
+                        if samples.is_empty() {
+                            continue;
                         }
                         while shared.generation.load(Ordering::Acquire) == generation {
                             let length = buffer
@@ -1428,13 +1454,14 @@ fn spawn_reader(
                             }
                             thread::sleep(Duration::from_millis(10));
                         }
+                        // 在缓冲锁内复核 generation：避免切歌 clear 之后又写入上一首的残留采样。
+                        let mut queue = buffer
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
                         if shared.generation.load(Ordering::Acquire) != generation {
                             break;
                         }
-                        buffer
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner())
-                            .extend(samples);
+                        queue.extend(samples);
                     }
                     Err(_) => {
                         shared.eof.store(true, Ordering::SeqCst);
@@ -1457,6 +1484,18 @@ fn clear_buffer(buffer: &Arc<Mutex<VecDeque<f32>>>) {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clear();
+}
+
+/// 切歌 / 停止 / 关流前快速淡出（8 ms），避免硬切造成爆音或 DAC 失锁杂音。
+fn fade_out_before_switch(shared: &Shared) {
+    if !shared.active.load(Ordering::SeqCst) || !shared.playing.load(Ordering::SeqCst) {
+        return;
+    }
+    shared.switch_fade.store(true, Ordering::SeqCst);
+    // 淡出步进按实时采样推进，14 ms 足够收到底并留出调度余量。
+    std::thread::sleep(Duration::from_millis(14));
+    shared.switch_fade.store(false, Ordering::SeqCst);
+    shared.playing.store(false, Ordering::SeqCst);
 }
 
 /// 启动前预缓冲约 100 ms，避免第一声就 underrun。

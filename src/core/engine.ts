@@ -2459,6 +2459,138 @@ export class PlayerEngine {
     }
   }
 
+  /** 可用存储卷：手机端用于快速跳到 SD 卡 / U 盘。 */
+  async storageVolumes(): Promise<{ name: string; path: string; removable: boolean }[]> {
+    if (!this.backend) return [];
+    try {
+      const raw = await invokeIpc<string>('storage_volumes');
+      const parsed = JSON.parse(raw) as {
+        ok?: boolean;
+        volumes?: { name: string; path: string; removable?: boolean }[];
+      };
+      if (!parsed.ok || !Array.isArray(parsed.volumes)) return [];
+      return parsed.volumes.map((item) => ({
+        name: item.name,
+        path: item.path,
+        removable: item.removable === true,
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  /* ---------------- 局域网媒体（NAS / WebDAV / SMB） ---------------- */
+
+  /** 已保存的局域网服务器列表（不含密码）。 */
+  async lanServers(): Promise<
+    { id: string; name: string; protocol: string; host: string; port: number; path: string; username: string; hasPassword: boolean }[]
+  > {
+    if (!this.backend) return [];
+    try {
+      const raw = await invokeIpc<string>('lan_servers');
+      const parsed = JSON.parse(raw) as {
+        ok?: boolean;
+        servers?: {
+          id: string;
+          name: string;
+          protocol: string;
+          host: string;
+          port: number;
+          path: string;
+          username?: string;
+          hasPassword?: boolean;
+        }[];
+      };
+      return Array.isArray(parsed.servers)
+        ? parsed.servers.map((server) => ({
+            id: server.id,
+            name: server.name,
+            protocol: server.protocol,
+            host: server.host,
+            port: server.port,
+            path: server.path ?? '',
+            username: server.username ?? '',
+            hasPassword: server.hasPassword === true,
+          }))
+        : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** 新增或更新一台服务器；成功返回 id，失败返回错误信息。 */
+  async lanAddServer(payload: {
+    id?: string;
+    name: string;
+    protocol: string;
+    host: string;
+    port: number;
+    path: string;
+    username: string;
+    password: string;
+  }): Promise<{ ok: boolean; id?: string; message?: string }> {
+    if (!this.backend) return { ok: false, message: '当前环境不支持局域网媒体' };
+    try {
+      const raw = await invokeIpc<string>('lan_add_server', { payload: JSON.stringify(payload) });
+      const parsed = JSON.parse(raw) as { ok?: boolean; id?: string; message?: string };
+      return { ok: parsed.ok === true, id: parsed.id, message: parsed.message };
+    } catch (error) {
+      return { ok: false, message: (error as Error).message };
+    }
+  }
+
+  async lanRemoveServer(id: string): Promise<boolean> {
+    if (!this.backend) return false;
+    try {
+      const raw = await invokeIpc<string>('lan_remove_server', { id });
+      const parsed = JSON.parse(raw) as { ok?: boolean };
+      return parsed.ok === true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** 浏览服务器目录（路径相对服务器根）。 */
+  async lanList(
+    serverId: string,
+    path: string,
+  ): Promise<{ ok: boolean; entries?: { name: string; path: string; isDir: boolean; size: number }[]; message?: string }> {
+    if (!this.backend) return { ok: false, message: '当前环境不支持局域网媒体' };
+    try {
+      const raw = await invokeIpc<string>('lan_list', { serverId, path });
+      const parsed = JSON.parse(raw) as {
+        ok?: boolean;
+        entries?: { name: string; path: string; isDir: boolean; size: number }[];
+        message?: string;
+      };
+      return { ok: parsed.ok === true, entries: parsed.entries, message: parsed.message };
+    } catch (error) {
+      return { ok: false, message: (error as Error).message };
+    }
+  }
+
+  /**
+   * 播放局域网目录中的一首歌。
+   *
+   * `paths` 为整目录的音频相对路径，`start` 为当前点击项：
+   * 内核会把它们登记为一个独立队列，顺序 / 随机 / 上一首 / 下一首与本地曲库一致。
+   */
+  async lanPlay(serverId: string, paths: string[], start: number): Promise<boolean> {
+    if (!this.backend) return false;
+    try {
+      const raw = await invokeIpc<string>('lan_play', { serverId, paths, start });
+      const parsed = JSON.parse(raw) as { ok?: boolean; message?: string };
+      if (parsed.ok !== true) {
+        this.emit({ type: 'toast', message: parsed.message ?? '远程播放失败', tone: 'error' });
+        return false;
+      }
+      return true;
+    } catch (error) {
+      this.emit({ type: 'toast', message: `远程播放失败 · ${(error as Error).message}`, tone: 'error' });
+      return false;
+    }
+  }
+
   async selectAudioDevice(name: string): Promise<boolean> {
     if (!this.backend) {
       this.setOutput({ device: name });

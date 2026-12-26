@@ -1,6 +1,6 @@
 [package]
 name = "entropy-player"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 description = "Entropy Player — Tauri 2 桌面壳层"
 
@@ -35,6 +35,15 @@ rfd = "0.15"
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
+
+[dependencies.smb2]
+version = "0.45"
+default-features = false
+features = ["tokio"]
+
+[dependencies.tokio]
+version = "1"
+features = ["rt", "net", "io-util", "time", "macros"]
 
 # 调试构建也裁剪调试符号：Android APK 解压体积从约 180 MB 降到约 40 MB。
 [profile.dev]

@@ -1325,7 +1325,7 @@ function renderAboutPage(): void {
         <img class="about-logo" src="./brand-128.png" alt="Entropy Player 图标" />
         <div class="about-hero-copy">
           <b>Entropy Player</b>
-          <span>混沌音乐 · v1.0.0</span>
+          <span>混沌音乐 · v1.1.0</span>
         </div>
       </div>
       <p class="about-lead">本地优先的 HiFi 无损音乐播放器。曲库、队列、歌词与封面都在这台设备上完成，不登录、不上传、不追踪。</p>
@@ -1348,7 +1348,7 @@ function renderAboutPage(): void {
     </div>
     <div class="set-group">
       <div class="set-group-h">版本与许可</div>
-      <div class="set-row"><span class="k">版本</span><span class="v">v1.0.0</span></div>
+      <div class="set-row"><span class="k">版本</span><span class="v">v1.1.0</span></div>
       <div class="set-row"><span class="k">字体</span><span class="v">系统内置字体 · 不随安装包分发</span></div>
       <div class="set-row"><span class="k">Tauri 2 / Rust 生态</span><span class="v">MIT / Apache-2.0</span></div>
       <div class="set-row"><span class="k">SQLite / rusqlite</span><span class="v">Public Domain / MIT</span></div>
@@ -1409,7 +1409,11 @@ function render(): void {
     </div>
   </div>`;
 
-  app.innerHTML = `${SPRITE}${EXTRA_SPRITE}${titlebar}${body}<div class="ep-toasts" id="ep-toasts" aria-live="polite"></div>${paletteOpen ? paletteHTML() : ''}`;
+  app.innerHTML = `${SPRITE}${EXTRA_SPRITE}${titlebar}${body}<div class="ep-toasts" id="ep-toasts" aria-live="polite"></div>${paletteOpen ? paletteHTML() : ''}${
+    route === 'library'
+      ? `<button type="button" class="ep-media-fab" data-media-open aria-label="多媒体 · 局域网媒体"><svg><use href="#i-lib"></use></svg><span>多媒体</span></button>`
+      : ''
+  }`;
   bindAfterRender();
 
   const snapshot = engine.snapshot();
@@ -9830,6 +9834,20 @@ async function loadScanBrowser(path: string): Promise<void> {
   scanBrowserPath = result.path;
   if (label) label.textContent = result.path;
   const rows: string[] = [];
+  // 存储卷快捷入口：安卓的 SD 卡 / U 盘位于 /storage/XXXX-XXXX，
+  // 用户从内部存储逐级返回很难找到，这里直接列出来。
+  if (isAndroidPlatform()) {
+    const volumes = await engine.storageVolumes();
+    if (volumes.length) {
+      rows.push('<div class="scan-browser-section">存储位置</div>');
+      volumes.forEach((volume) => {
+        const active = volume.path === result.path ? ' on' : '';
+        rows.push(
+          `<div class="scan-browser-row${active}" data-scan-browser-dir="${esc(volume.path)}"><svg><use href="#i-lib"></use></svg>${esc(volume.name)}</div>`,
+        );
+      });
+    }
+  }
   if (result.parent) {
     rows.push(
       '<div class="scan-browser-row" data-scan-browser-up><svg><use href="#i-back"></use></svg>上一级</div>',
@@ -11583,6 +11601,463 @@ if (/Android/i.test(navigator.userAgent)) {
   // 安卓音量完全跟随系统媒体音量。
   void refreshSystemVolume();
 }
+/* ================= 多媒体 · 局域网媒体（NAS / WebDAV / SMB） ================= */
+
+type MediaServer = {
+  id: string;
+  name: string;
+  protocol: string;
+  host: string;
+  port: number;
+  path: string;
+  username: string;
+  hasPassword: boolean;
+};
+
+type MediaEntry = { name: string; path: string; isDir: boolean; size: number };
+
+const MEDIA_AUDIO_EXT = new Set([
+  'flac', 'wav', 'aiff', 'aif', 'aifc', 'ape', 'wv', 'dsf', 'dff', 'iso', 'mp3', 'm4a', 'aac',
+  'ogg', 'opus', 'wma', 'mka', 'mpc', 'tta', 'oga', 'dxd', 'cue',
+]);
+
+let mediaServers: MediaServer[] = [];
+let mediaActive: MediaServer | null = null;
+let mediaPath = '';
+let mediaParent: string | null = null;
+let mediaEntries: MediaEntry[] = [];
+let mediaLoading = false;
+let mediaFormOpen = false;
+let mediaEditingId: string | null = null;
+let mediaError = '';
+let mediaDlnaDevices: { name: string; controlUrl: string }[] = [];
+let mediaDlnaLoading = false;
+
+function mediaDom(): HTMLElement | null {
+  return document.querySelector<HTMLElement>('.ep-media-center');
+}
+
+function ensureMediaDom(): HTMLElement {
+  const existing = mediaDom();
+  if (existing) return existing;
+  const root = document.createElement('div');
+  root.className = 'ep-media-center';
+  root.hidden = true;
+  root.innerHTML = '<div class="ep-media-shell" role="dialog" aria-modal="true"></div>';
+  document.body.appendChild(root);
+  return root;
+}
+
+/** 打开多媒体页（局域网媒体）。 */
+function openMediaCenter(): void {
+  const root = ensureMediaDom();
+  root.hidden = false;
+  document.body.classList.add('media-open');
+  mediaFormOpen = false;
+  mediaEditingId = null;
+  mediaError = '';
+  void refreshMediaServers();
+}
+
+function closeMediaCenter(): void {
+  const root = mediaDom();
+  if (root) root.hidden = true;
+  document.body.classList.remove('media-open');
+}
+
+async function refreshMediaServers(): Promise<void> {
+  mediaLoading = true;
+  renderMediaCenter();
+  mediaServers = await engine.lanServers();
+  if (mediaActive) {
+    const match = mediaServers.find((server) => server.id === mediaActive?.id);
+    if (!match) mediaActive = null;
+    else mediaActive = match;
+  }
+  mediaLoading = false;
+  renderMediaCenter();
+}
+
+function mediaProtocolLabel(protocol: string): string {
+  return protocol === 'smb' ? 'SMB' : protocol === 'webdavs' ? 'WebDAV · HTTPS' : 'WebDAV';
+}
+
+function mediaEntrySize(size: number): string {
+  if (!size) return '';
+  if (size >= 1024 * 1024 * 1024) return `${(size / 1024 / 1024 / 1024).toFixed(1)} GB`;
+  if (size >= 1024 * 1024) return `${(size / 1024 / 1024).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(size / 1024))} KB`;
+}
+
+function renderMediaCenter(): void {
+  const root = mediaDom();
+  const shell = root?.querySelector<HTMLElement>('.ep-media-shell');
+  if (!shell) return;
+  const header = `
+    <div class="ep-media-head">
+      <button type="button" class="ep-media-icon" data-media-back aria-label="返回">
+        <svg><use href="#i-back"></use></svg>
+      </button>
+      <div class="ep-media-title">
+        <b>多媒体</b>
+        <span>${mediaActive ? `${esc(mediaActive.name)} · ${mediaProtocolLabel(mediaActive.protocol)}` : '局域网媒体服务器'}</span>
+      </div>
+      <button type="button" class="ep-media-icon" data-media-refresh aria-label="刷新">刷新</button>
+      <button type="button" class="ep-media-icon" data-media-close aria-label="关闭">×</button>
+    </div>`;
+
+  let body = '';
+  if (mediaFormOpen) {
+    body = mediaFormHTML();
+  } else if (!mediaActive) {
+    body = mediaServerListHTML();
+  } else {
+    body = mediaBrowserHTML();
+  }
+  shell.innerHTML = `${header}<div class="ep-media-body">${body}</div>`;
+}
+
+function mediaServerListHTML(): string {
+  const dlna = mediaDlnaHTML();
+  if (mediaLoading) return '<div class="ep-media-empty">正在读取服务器…</div>';
+  if (!mediaServers.length) {
+    return `<div class="ep-media-empty">
+      <b>还没有局域网服务器</b>
+      <span>支持 WebDAV / SMB（NAS、群晖、威联通、Windows 共享等）。添加后可直接浏览并按文件夹播放，功能与本地曲库一致。</span>
+      <button type="button" class="ep-media-primary" data-media-add>添加服务器</button>
+    </div>${dlna}`;
+  }
+  const rows = mediaServers
+    .map(
+      (server) => `<div class="ep-media-server" data-media-server="${esc(server.id)}">
+        <div class="ep-media-server-main">
+          <b>${esc(server.name)}</b>
+          <span>${mediaProtocolLabel(server.protocol)} · ${esc(server.host)}:${server.port}${server.path ? ` · /${esc(server.path)}` : ''}</span>
+        </div>
+        <div class="ep-media-server-actions">
+          <button type="button" class="ep-media-icon" data-media-edit="${esc(server.id)}" aria-label="编辑">
+            <svg><use href="#i-eq"></use></svg>
+          </button>
+          <button type="button" class="ep-media-icon" data-media-remove="${esc(server.id)}" aria-label="删除">×</button>
+        </div>
+      </div>`,
+    )
+    .join('');
+  return `<div class="ep-media-list">${rows}</div>
+    <div class="ep-media-foot"><button type="button" class="ep-media-primary" data-media-add>添加服务器</button></div>${dlna}`;
+}
+
+/** DLNA 投送区块：把当前播放的歌曲推送到局域网渲染器。 */
+function mediaDlnaHTML(): string {
+  const devices = mediaDlnaDevices
+    .map(
+      (device) => `<div class="ep-media-row is-audio" data-dlna-cast="${esc(device.controlUrl)}">
+        <svg><use href="#i-play"></use></svg>
+        <div class="ep-media-row-main"><b>${esc(device.name)}</b><span>推送到此设备播放</span></div>
+      </div>`,
+    )
+    .join('');
+  return `<div class="ep-media-section">
+    <div class="ep-media-section-head">
+      <b>DLNA 推送</b>
+      <button type="button" class="ep-media-crumb" data-media-dlna>${mediaDlnaLoading ? '正在搜索…' : '搜索设备'}</button>
+    </div>
+    <div class="ep-media-section-note">把当前正在播放的歌曲推送到电视 / 音箱 / 功放。推送后本机自动暂停。</div>
+    ${devices ? `<div class="ep-media-list">${devices}</div>` : mediaDlnaDevices.length ? '' : '<div class="ep-media-section-note">点击「搜索设备」发现同一局域网内的 DLNA 渲染器。</div>'}
+  </div>`;
+}
+
+function mediaFormHTML(): string {
+  const editing = mediaEditingId
+    ? mediaServers.find((server) => server.id === mediaEditingId)
+    : undefined;
+  return `<form class="ep-media-form" data-media-form>
+    <label>协议
+      <select name="protocol">
+        <option value="webdav"${editing?.protocol === 'webdav' || !editing ? ' selected' : ''}>WebDAV（HTTP）</option>
+        <option value="webdavs"${editing?.protocol === 'webdavs' ? ' selected' : ''}>WebDAV（HTTPS）</option>
+        <option value="smb"${editing?.protocol === 'smb' ? ' selected' : ''}>SMB / CIFS</option>
+      </select>
+    </label>
+    <label>名称
+      <input name="name" placeholder="例如 家里的 NAS" value="${esc(editing?.name ?? '')}" />
+    </label>
+    <label>地址
+      <input name="host" required placeholder="192.168.1.10 或 nas.local" value="${esc(editing?.host ?? '')}" />
+    </label>
+    <label>端口
+      <input name="port" type="number" min="0" max="65535" placeholder="留空使用默认端口" value="${editing?.port ?? ''}" />
+    </label>
+    <label>路径 / 共享
+      <input name="path" placeholder="WebDAV：/music　SMB：Music/无损" value="${esc(editing?.path ?? '')}" />
+    </label>
+    <label>用户名
+      <input name="username" autocomplete="username" value="${esc(editing?.username ?? '')}" />
+    </label>
+    <label>密码
+      <input name="password" type="password" autocomplete="current-password" placeholder="${editing && editing.hasPassword ? '留空沿用已保存密码' : ''}" />
+    </label>
+    ${mediaError ? `<div class="ep-media-error">${esc(mediaError)}</div>` : ''}
+    <div class="ep-media-form-actions">
+      <button type="button" class="ep-media-ghost" data-media-cancel>取消</button>
+      <button type="submit" class="ep-media-primary">保存并连接</button>
+    </div>
+  </form>`;
+}
+
+function mediaBrowserHTML(): string {
+  if (mediaLoading) return '<div class="ep-media-empty">正在读取目录…</div>';
+  const audioEntries = mediaEntries.filter((entry) => !entry.isDir && isMediaAudio(entry.name));
+  const breadcrumb = `/${mediaPath ? esc(mediaPath) : ''}`;
+  const rows = mediaEntries
+    .map((entry) => {
+      const audio = !entry.isDir && isMediaAudio(entry.name);
+      return `<div class="ep-media-row${audio ? ' is-audio' : ''}" data-media-entry="${esc(entry.path)}" data-media-dir="${entry.isDir ? '1' : '0'}">
+        <svg><use href="#${entry.isDir ? 'i-lib' : 'i-play'}"></use></svg>
+        <div class="ep-media-row-main"><b>${esc(entry.name)}</b><span>${entry.isDir ? '文件夹' : mediaEntrySize(entry.size) || '音频'}</span></div>
+      </div>`;
+    })
+    .join('');
+  return `<div class="ep-media-crumbs">
+      ${mediaParent !== null ? '<button type="button" class="ep-media-crumb" data-media-up>上一级</button>' : ''}
+      <span>${breadcrumb}</span>
+      ${audioEntries.length ? `<button type="button" class="ep-media-playall" data-media-playall>播放全部 · ${audioEntries.length}</button>` : ''}
+    </div>
+    <div class="ep-media-list">${rows || '<div class="ep-media-empty">此目录为空</div>'}</div>`;
+}
+
+function isMediaAudio(name: string): boolean {
+  const ext = name.split('.').pop()?.toLowerCase() ?? '';
+  return MEDIA_AUDIO_EXT.has(ext);
+}
+
+async function openMediaServer(id: string): Promise<void> {
+  const server = mediaServers.find((item) => item.id === id);
+  if (!server) return;
+  mediaActive = server;
+  mediaPath = '';
+  mediaParent = null;
+  mediaEntries = [];
+  await loadMediaPath('');
+}
+
+async function loadMediaPath(path: string): Promise<void> {
+  if (!mediaActive) return;
+  mediaLoading = true;
+  mediaError = '';
+  renderMediaCenter();
+  const result = await engine.lanList(mediaActive.id, path);
+  mediaLoading = false;
+  if (!result.ok) {
+    mediaError = result.message ?? '目录读取失败';
+    toast(`多媒体 · ${mediaError}`, 'error');
+    renderMediaCenter();
+    return;
+  }
+  mediaPath = path;
+  mediaParent = path ? path.replace(/\/+$/, '').split('/').slice(0, -1).join('/') : null;
+  mediaEntries = (result.entries ?? []).slice().sort((a, b) => {
+    if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+    return a.name.localeCompare(b.name, 'zh-Hans-CN');
+  });
+  renderMediaCenter();
+}
+
+function playMediaEntry(path: string): void {
+  if (!mediaActive) return;
+  const audioPaths = mediaEntries
+    .filter((entry) => !entry.isDir && isMediaAudio(entry.name))
+    .map((entry) => entry.path);
+  const start = audioPaths.indexOf(path);
+  if (start < 0) return;
+  void engine.lanPlay(mediaActive.id, audioPaths, start).then((ok) => {
+    if (ok) toast(`正在播放 · ${audioPaths[start].split('/').pop() ?? ''}`, 'ok');
+  });
+}
+
+function playAllMedia(): void {
+  if (!mediaActive) return;
+  const audioPaths = mediaEntries
+    .filter((entry) => !entry.isDir && isMediaAudio(entry.name))
+    .map((entry) => entry.path);
+  if (!audioPaths.length) return;
+  void engine.lanPlay(mediaActive.id, audioPaths, 0).then((ok) => {
+    if (ok) toast(`正在播放全部 · ${audioPaths.length} 首`, 'ok');
+  });
+}
+
+function onMediaClick(event: MouseEvent): void {
+  const target = event.target as HTMLElement;
+  // 曲库右下角的入口按钮在遮罩之外，先处理再判断遮罩是否可见。
+  if (target.closest('[data-media-open]')) {
+    openMediaCenter();
+    return;
+  }
+  const root = mediaDom();
+  if (!root || root.hidden) return;
+  if (target === root || target.classList.contains('ep-media-center')) {
+    closeMediaCenter();
+    return;
+  }
+  if (target.closest('[data-media-close]')) {
+    closeMediaCenter();
+    return;
+  }
+  if (target.closest('[data-media-back]')) {
+    if (mediaFormOpen) {
+      mediaFormOpen = false;
+      mediaEditingId = null;
+      mediaError = '';
+      renderMediaCenter();
+    } else if (mediaActive) {
+      mediaActive = null;
+      mediaEntries = [];
+      mediaPath = '';
+      renderMediaCenter();
+    } else {
+      closeMediaCenter();
+    }
+    return;
+  }
+  if (target.closest('[data-media-refresh]')) {
+    if (mediaActive) void loadMediaPath(mediaPath);
+    else void refreshMediaServers();
+    return;
+  }
+  if (target.closest('[data-media-add]')) {
+    mediaFormOpen = true;
+    mediaEditingId = null;
+    mediaError = '';
+    renderMediaCenter();
+    return;
+  }
+  const edit = target.closest<HTMLElement>('[data-media-edit]');
+  if (edit?.dataset.mediaEdit) {
+    mediaFormOpen = true;
+    mediaEditingId = edit.dataset.mediaEdit;
+    mediaError = '';
+    renderMediaCenter();
+    return;
+  }
+  const remove = target.closest<HTMLElement>('[data-media-remove]');
+  if (remove?.dataset.mediaRemove) {
+    const id = remove.dataset.mediaRemove;
+    void engine.lanRemoveServer(id).then((ok) => {
+      if (ok) {
+        toast('已删除服务器', 'info');
+        void refreshMediaServers();
+      }
+    });
+    return;
+  }
+  if (target.closest('[data-media-cancel]')) {
+    mediaFormOpen = false;
+    mediaEditingId = null;
+    mediaError = '';
+    renderMediaCenter();
+    return;
+  }
+  if (target.closest('[data-media-dlna]')) {
+    mediaDlnaLoading = true;
+    renderMediaCenter();
+    void invokeIpc<string>('dlna_discover')
+      .then((raw) => {
+        const parsed = JSON.parse(raw) as {
+          ok?: boolean;
+          devices?: { name: string; controlUrl: string }[];
+        };
+        mediaDlnaDevices = parsed.devices ?? [];
+        mediaDlnaLoading = false;
+        renderMediaCenter();
+        toast(
+          mediaDlnaDevices.length ? `发现 ${mediaDlnaDevices.length} 台 DLNA 设备` : '未发现 DLNA 设备',
+          mediaDlnaDevices.length ? 'ok' : 'info',
+        );
+      })
+      .catch(() => {
+        mediaDlnaLoading = false;
+        renderMediaCenter();
+      });
+    return;
+  }
+  const castDevice = target.closest<HTMLElement>('[data-dlna-cast]');
+  if (castDevice?.dataset.dlnaCast) {
+    const snapshot = engine.snapshot();
+    if (!snapshot.item) {
+      toast('请先播放一首歌，再推送到 DLNA 设备', 'info');
+      return;
+    }
+    const controlUrl = castDevice.dataset.dlnaCast;
+    toast('正在推送到 DLNA 设备…', 'info');
+    void invokeIpc<string>('dlna_cast', { controlUrl, title: snapshot.item.title })
+      .then((raw) => {
+        const parsed = JSON.parse(raw) as { ok?: boolean; message?: string };
+        toast(parsed.ok ? '已推送到 DLNA 设备 · 本机已暂停' : parsed.message ?? '推送失败', parsed.ok ? 'ok' : 'error');
+      })
+      .catch((error) => toast(`推送失败 · ${(error as Error).message}`, 'error'));
+    return;
+  }
+  const server = target.closest<HTMLElement>('[data-media-server]');
+  if (server?.dataset.mediaServer) {
+    void openMediaServer(server.dataset.mediaServer);
+    return;
+  }
+  if (target.closest('[data-media-up]')) {
+    void loadMediaPath(mediaParent ?? '');
+    return;
+  }
+  if (target.closest('[data-media-playall]')) {
+    playAllMedia();
+    return;
+  }
+  const entry = target.closest<HTMLElement>('[data-media-entry]');
+  if (entry?.dataset.mediaEntry) {
+    if (entry.dataset.mediaDir === '1') void loadMediaPath(entry.dataset.mediaEntry);
+    else playMediaEntry(entry.dataset.mediaEntry);
+  }
+}
+
+async function submitMediaForm(form: HTMLFormElement): Promise<void> {
+  const data = new FormData(form);
+  const payload = {
+    id: mediaEditingId ?? undefined,
+    name: String(data.get('name') ?? ''),
+    protocol: String(data.get('protocol') ?? 'webdav'),
+    host: String(data.get('host') ?? ''),
+    port: Number(data.get('port') || 0),
+    path: String(data.get('path') ?? ''),
+    username: String(data.get('username') ?? ''),
+    password: String(data.get('password') ?? ''),
+  };
+  mediaError = '';
+  mediaLoading = true;
+  renderMediaCenter();
+  const result = await engine.lanAddServer(payload);
+  mediaLoading = false;
+  if (!result.ok) {
+    mediaError = result.message ?? '连接失败';
+    renderMediaCenter();
+    return;
+  }
+  mediaFormOpen = false;
+  mediaEditingId = null;
+  toast('服务器已保存', 'ok');
+  await refreshMediaServers();
+  if (result.id) await openMediaServer(result.id);
+}
+
+document.addEventListener('click', onMediaClick);
+document.addEventListener('submit', (event) => {
+  const form = event.target as HTMLFormElement;
+  if (form.matches?.('[data-media-form]')) {
+    event.preventDefault();
+    void submitMediaForm(form);
+  }
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && mediaDom() && !mediaDom()!.hidden) closeMediaCenter();
+});
+
 route = ROUTE_LABELS[route] ? route : 'play';
 initMediaSession();
 // 原生插件推送早于页面脚本就绪时会丢失，启动后主动拉取一次真实路由。

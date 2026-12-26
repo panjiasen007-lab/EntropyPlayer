@@ -568,6 +568,22 @@ html[data-theme='light'] .ep-mobile-app .pp-spec {
   border-bottom: 0;
 }
 
+/* 存储位置分组标题（内部存储 / SD 卡 / U 盘） */
+.ep-mobile-app .scan-browser-section {
+  padding: 10px 12px 6px;
+  font-size: calc(9px * var(--ep-font-scale, 1));
+  letter-spacing: 0.14em;
+  color: var(--t3);
+}
+
+.ep-mobile-app .scan-browser-row.on {
+  color: var(--accent);
+}
+
+.ep-mobile-app .scan-browser-row.on svg {
+  opacity: 1;
+}
+
 .ep-mobile-app .scan-browser-row svg {
   width: 15px;
   height: 15px;

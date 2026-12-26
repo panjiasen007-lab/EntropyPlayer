@@ -1,4 +1,4 @@
-/* 自动生成文件，请勿手改：由 i18n 词典构建脚本写入。 */
+﻿/* 自动生成文件，请勿手改：由 i18n 词典构建脚本写入。 */
 export const DICT_EN: Record<string, string> = {
   "# 缺失": "# Missing",
   "# 缺失 {0}": "# Missing {0}",
@@ -1428,7 +1428,7 @@ export const DICT_EN: Record<string, string> = {
   "淡变关闭": "Fade Off",
   "深色": "Dark",
   "混沌音乐": "混沌音乐",
-  "混沌音乐 · v1.0.0": "混沌音乐 · v1.0.0",
+  "混沌音乐 · v1.1.0": "混沌音乐 · v1.1.0",
   "添加": "Add",
   "添加文件": "Add files",
   "添加文件夹": "Add Folder",
@@ -1955,3 +1955,4 @@ export const DICT_EN: Record<string, string> = {
   "＋ 添加": "＋ Add",
   "＋ 添加标签": "+ Add Tag",
 };
+
