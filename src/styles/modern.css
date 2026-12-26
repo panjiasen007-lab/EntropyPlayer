@@ -261,6 +261,11 @@ html[data-platform='android'] .ep-mobile-app .pp-clock {
   -webkit-backdrop-filter: none !important;
 }
 
+/* 一级入口从三个变成四个（播放 / 曲库 / 多媒体 / 设置），等分自适应 */
+.phone-nav:has(> [data-media-nav]) {
+  grid-template-columns: repeat(4, 1fr) !important;
+}
+
 .ep-mobile-app .phone-nav div {
   color: var(--t3) !important;
   gap: 3px !important;
@@ -3440,43 +3445,6 @@ html[data-theme] .ep-app .concept .cx-panel-h .cx-qact + .cx-qact {
 }
 
 /* ================= 多媒体 · 局域网媒体 ================= */
-
-/* 曲库右下角入口：避开播放条 / 底部导航 */
-.ep-media-fab {
-  position: fixed;
-  right: 14px;
-  bottom: calc(74px + env(safe-area-inset-bottom, 0px));
-  z-index: 60;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 9px 14px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--bg1) calc(var(--ep-ui-opacity, 0.9) * 100%), transparent);
-  color: var(--t1);
-  font-size: calc(11px * var(--ep-font-scale, 1));
-  letter-spacing: 0.06em;
-  backdrop-filter: blur(10px);
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.28);
-  cursor: pointer;
-}
-
-.ep-media-fab svg {
-  width: 15px;
-  height: 15px;
-  color: var(--accent);
-}
-
-.ep-media-fab:hover {
-  border-color: var(--accent-line);
-  color: var(--accent);
-}
-
-html[data-layout='desktop'] .ep-media-fab {
-  bottom: 86px;
-  right: 22px;
-}
 
 .ep-media-center {
   position: fixed;

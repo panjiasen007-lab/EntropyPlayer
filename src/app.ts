@@ -460,7 +460,7 @@ const TRACK_ALIASES: Record<string, string> = {
 
 const app = document.querySelector<HTMLDivElement>('#app')!;
 /** 补充图标（设计稿 sprite 之外的运行期符号）：艺术家用单独的人形图标，避免与收藏心形重复。 */
-const EXTRA_SPRITE = `<svg width="0" height="0" style="position:absolute;overflow:hidden" aria-hidden="true"><symbol id="i-artist" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.6" stroke="currentColor" stroke-width="1.6"/><path d="M4.8 19.4c.7-3.6 3.6-5.6 7.2-5.6s6.5 2 7.2 5.6" stroke="currentColor" stroke-width="1.6"/></symbol><symbol id="i-moon" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.4A8.2 8.2 0 0 1 9.6 4a8.2 8.2 0 1 0 10.4 10.4Z" stroke="currentColor" stroke-width="1.6"/></symbol><symbol id="i-clock" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.4" stroke="currentColor" stroke-width="1.6"/><path d="M12 7.4V12l3.2 2" stroke="currentColor" stroke-width="1.6"/></symbol><symbol id="i-folder" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3.4 7.4a1.6 1.6 0 0 1 1.6-1.6h4.2l2 2.2h7.8a1.6 1.6 0 0 1 1.6 1.6v7.6a1.6 1.6 0 0 1-1.6 1.6H5a1.6 1.6 0 0 1-1.6-1.6Z" stroke="currentColor" stroke-width="1.5"/></symbol><symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M19.6 11.2a7.8 7.8 0 1 0-2.3 5.5" stroke="currentColor" stroke-width="1.6"/><path d="M19.6 5.4v5.8h-5.8" stroke="currentColor" stroke-width="1.6"/></symbol></svg>`;
+const EXTRA_SPRITE = `<svg width="0" height="0" style="position:absolute;overflow:hidden" aria-hidden="true"><symbol id="i-artist" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.6" stroke="currentColor" stroke-width="1.6"/><path d="M4.8 19.4c.7-3.6 3.6-5.6 7.2-5.6s6.5 2 7.2 5.6" stroke="currentColor" stroke-width="1.6"/></symbol><symbol id="i-moon" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.4A8.2 8.2 0 0 1 9.6 4a8.2 8.2 0 1 0 10.4 10.4Z" stroke="currentColor" stroke-width="1.6"/></symbol><symbol id="i-clock" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.4" stroke="currentColor" stroke-width="1.6"/><path d="M12 7.4V12l3.2 2" stroke="currentColor" stroke-width="1.6"/></symbol><symbol id="i-folder" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3.4 7.4a1.6 1.6 0 0 1 1.6-1.6h4.2l2 2.2h7.8a1.6 1.6 0 0 1 1.6 1.6v7.6a1.6 1.6 0 0 1-1.6 1.6H5a1.6 1.6 0 0 1-1.6-1.6Z" stroke="currentColor" stroke-width="1.5"/></symbol><symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M19.6 11.2a7.8 7.8 0 1 0-2.3 5.5" stroke="currentColor" stroke-width="1.6"/><path d="M19.6 5.4v5.8h-5.8" stroke="currentColor" stroke-width="1.6"/></symbol><symbol id="i-media" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="3.6" y="4.8" width="16.8" height="5.8" rx="1.7" stroke="currentColor" stroke-width="1.5"/><rect x="3.6" y="13.4" width="16.8" height="5.8" rx="1.7" stroke="currentColor" stroke-width="1.5"/><circle cx="7.5" cy="7.7" r="1" fill="currentColor"/><circle cx="7.5" cy="16.3" r="1" fill="currentColor"/><path d="M11.4 7.7h4.8M11.4 16.3h4.8" stroke="currentColor" stroke-width="1.3" opacity=".55"/></symbol></svg>`;
 const initialHash = window.location.hash.replace('#', '');
 let route: RouteName = ROUTE_LABELS[initialHash] ? (initialHash as RouteName) : 'play';
 let paletteOpen = false;
@@ -1409,11 +1409,7 @@ function render(): void {
     </div>
   </div>`;
 
-  app.innerHTML = `${SPRITE}${EXTRA_SPRITE}${titlebar}${body}<div class="ep-toasts" id="ep-toasts" aria-live="polite"></div>${paletteOpen ? paletteHTML() : ''}${
-    route === 'library'
-      ? `<button type="button" class="ep-media-fab" data-media-open aria-label="多媒体 · 局域网媒体"><svg><use href="#i-lib"></use></svg><span>多媒体</span></button>`
-      : ''
-  }`;
+  app.innerHTML = `${SPRITE}${EXTRA_SPRITE}${titlebar}${body}<div class="ep-toasts" id="ep-toasts" aria-live="polite"></div>${paletteOpen ? paletteHTML() : ''}`;
   bindAfterRender();
 
   const snapshot = engine.snapshot();
@@ -1427,6 +1423,7 @@ function render(): void {
   applyUiOpacity();
   syncClock();
   syncMobileRingShift();
+  syncNavMediaPositions();
   if (pendingPlayQueueOpen) {
     pendingPlayQueueOpen = false;
     openPpPanel('queue');
@@ -3565,12 +3562,13 @@ function phoneNavHTML(active: 'play' | 'library' | 'settings'): string {
   const items = [
     { key: 'play', icon: '#i-now', label: '播放' },
     { key: 'library', icon: '#i-lib', label: '曲库' },
+    { key: 'media', icon: '#i-media', label: '多媒体' },
     { key: 'settings', icon: '#i-set', label: '设置' },
   ] as const;
   return `<div class="phone-nav">${items
     .map(
       (item) =>
-        `<div class="${item.key === active ? 'on' : ''}"><svg><use href="${item.icon}"></use></svg>${item.label}</div>`,
+        `<div class="${item.key === active ? 'on' : ''}"${item.key === 'media' ? ' data-media-nav' : ''}><svg><use href="${item.icon}"></use></svg>${item.label}</div>`,
     )
     .join('')}</div>`;
 }
@@ -3659,6 +3657,7 @@ function landscapePageHTML(template: string, active: 'play' | 'library' | 'setti
   const nav = [
     { key: 'play', icon: '#i-now', label: '正在播放' },
     { key: 'library', icon: '#i-lib', label: '曲库' },
+    { key: 'media', icon: '#i-media', label: '多媒体' },
     { key: 'settings', icon: '#i-set', label: '设置' },
   ] as const;
   return `<div class="win">
@@ -3668,7 +3667,7 @@ function landscapePageHTML(template: string, active: 'play' | 'library' | 'setti
         ${nav
           .map(
             (item) =>
-              `<div class="side-item${item.key === active ? ' on' : ''}"><svg><use href="${item.icon}"></use></svg><span>${item.label}</span></div>`,
+              `<div class="side-item${item.key === active ? ' on' : ''}"${item.key === 'media' ? ' data-media-nav' : ''}><svg><use href="${item.icon}"></use></svg><span>${item.label}</span></div>`,
           )
           .join('')}
       </div>
@@ -3711,6 +3710,40 @@ function dockHTML(): string {
     </div>`;
 }
 
+/** 创建侧栏里的「多媒体」导航项（图标与曲库区分：NAS / 服务器）。 */
+function makeRailMediaItem(): HTMLElement {
+  const mediaItem = document.createElement('span');
+  mediaItem.setAttribute('title', '多媒体');
+  mediaItem.setAttribute('role', 'button');
+  mediaItem.setAttribute('tabindex', '0');
+  mediaItem.setAttribute('data-ep-kbd', '1');
+  mediaItem.dataset.mediaNav = '1';
+  mediaItem.innerHTML = '<svg><use href="#i-media"></use></svg>';
+  return mediaItem;
+}
+
+/**
+ * 收尾校正导航里的「多媒体」位置。
+ *
+ * 播放页左栏由设计稿模板运行时拼装，注入时机可能早于模板项落位；
+ * 这里在整页渲染结束后再校正一次，保证它始终紧跟在「曲库」下方。
+ */
+function syncNavMediaPositions(): void {
+  const rail = document.querySelector<HTMLElement>('.concept .cx-rail');
+  if (!rail) return;
+  const libItem = [...rail.querySelectorAll<HTMLElement>('span[role="button"]')].find(
+    (el) => el.getAttribute('title') === '曲库',
+  );
+  if (!libItem) return;
+  let mediaItem = rail.querySelector<HTMLElement>('[data-media-nav]');
+  if (!mediaItem) {
+    mediaItem = makeRailMediaItem();
+    libItem.after(mediaItem);
+    return;
+  }
+  if (libItem.nextElementSibling !== mediaItem) libItem.after(mediaItem);
+}
+
 /** 给窗口注入底部装饰条。 */
 function injectDesignChrome(): void {
   qa<HTMLElement>('.win').forEach((win) => {
@@ -3730,9 +3763,46 @@ function injectDesignChrome(): void {
     }
   });
 
+  // 设计稿模板里的底部导航（含竖版播放页的 pp-nav）仍是三项：
+  // 在曲库右侧补「多媒体」，让竖版底部固定为四个入口。
+  qa<HTMLElement>('.phone-nav').forEach((nav) => {
+    if (nav.querySelector('[data-media-nav]')) return;
+    const libItem = [...nav.children].find((el) => (el.textContent ?? '').includes('曲库'));
+    if (!libItem) return;
+    const mediaItem = document.createElement('div');
+    mediaItem.dataset.mediaNav = '1';
+    mediaItem.innerHTML = '<svg><use href="#i-media"></use></svg>多媒体';
+    libItem.after(mediaItem);
+  });
+
+  // 桌面窗口 / 横版内容页的左侧栏：曲库下方补一个「多媒体」入口。
+  qa<HTMLElement>('.side').forEach((side) => {
+    if (side.querySelector('[data-media-nav]')) return;
+    const libItem = [...side.querySelectorAll<HTMLElement>('.side-item')].find((el) =>
+      (el.textContent ?? '').includes('曲库'),
+    );
+    if (!libItem) return;
+    const mediaItem = document.createElement('div');
+    mediaItem.className = 'side-item';
+    mediaItem.dataset.mediaNav = '1';
+    mediaItem.innerHTML = '<svg><use href="#i-media"></use></svg><span>多媒体</span>';
+    libItem.after(mediaItem);
+  });
+
   const rail = document.querySelector<HTMLElement>('.concept .cx-rail');
-  if (rail && !rail.querySelector('.theme-toggle')) {
-    rail.appendChild(makeThemeButton('rail-theme'));
+  if (rail) {
+    // 播放页左侧栏：先把「多媒体」补齐，最终位置由 syncNavMediaPositions 校正。
+    if (!rail.querySelector('[data-media-nav]')) {
+      const libItem = [...rail.querySelectorAll<HTMLElement>('span[role="button"]')].find(
+        (el) => el.getAttribute('title') === '曲库',
+      );
+      const mediaItem = makeRailMediaItem();
+      if (libItem) libItem.after(mediaItem);
+      else rail.insertBefore(mediaItem, rail.firstChild);
+    }
+    if (!rail.querySelector('.theme-toggle')) {
+      rail.appendChild(makeThemeButton('rail-theme'));
+    }
   }
   const actions = document.querySelector<HTMLElement>('.poster-phone .pp-actions');
   if (actions && !actions.querySelector('.theme-toggle')) {
@@ -10617,12 +10687,20 @@ function onAppClick(event: MouseEvent): void {
 
   const sideItem = target.closest<HTMLElement>('.side-item');
   if (sideItem) {
+    if ((sideItem.textContent ?? '').includes('多媒体')) {
+      openMediaCenter();
+      return;
+    }
     const next = navFromText(sideItem.textContent);
     if (next) navTo(next);
     return;
   }
   const railItem = target.closest<HTMLElement>('.cx-rail span');
   if (railItem) {
+    if (railItem.getAttribute('title') === '多媒体') {
+      openMediaCenter();
+      return;
+    }
     const next = navFromText(railItem.getAttribute('title'));
     if (next) navTo(next);
     return;
@@ -10665,6 +10743,10 @@ function onAppClick(event: MouseEvent): void {
 
   const phoneNav = target.closest<HTMLElement>('.phone-nav > div, .pp-nav > div');
   if (phoneNav) {
+    if ((phoneNav.textContent ?? '').includes('多媒体')) {
+      openMediaCenter();
+      return;
+    }
     const next = navFromText(phoneNav.textContent);
     if (next) navTo(next);
     return;
@@ -11888,11 +11970,6 @@ function playAllMedia(): void {
 
 function onMediaClick(event: MouseEvent): void {
   const target = event.target as HTMLElement;
-  // 曲库右下角的入口按钮在遮罩之外，先处理再判断遮罩是否可见。
-  if (target.closest('[data-media-open]')) {
-    openMediaCenter();
-    return;
-  }
   const root = mediaDom();
   if (!root || root.hidden) return;
   if (target === root || target.classList.contains('ep-media-center')) {
