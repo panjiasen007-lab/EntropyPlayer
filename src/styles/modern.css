@@ -3444,49 +3444,40 @@ html[data-theme] .ep-app .concept .cx-panel-h .cx-qact + .cx-qact {
   margin-left: 4px !important;
 }
 
-/* ================= 多媒体 · 局域网媒体 ================= */
+/* ================= 多媒体 · 局域网媒体（一级页面） ================= */
 
-.ep-media-center {
-  position: fixed;
-  inset: 0;
-  z-index: 980;
-  background: rgba(0, 0, 0, 0.55);
-  backdrop-filter: blur(6px);
-  display: flex;
-  justify-content: center;
-}
-
-.ep-media-center[hidden] {
-  display: none;
-}
-
-.ep-media-shell {
-  width: min(760px, 100%);
-  height: 100%;
+/* 与播放 / 曲库 / 设置一致：内容直接铺在页面里，不再使用全屏弹层。 */
+.ep-media-page-body {
   display: flex;
   flex-direction: column;
-  background: color-mix(in srgb, var(--bg1) 96%, transparent);
-  border-left: 1px solid var(--line);
-  border-right: 1px solid var(--line);
-  color: var(--t1);
 }
 
-html[data-layout='desktop'] .ep-media-shell {
-  width: min(900px, 92vw);
-  margin: 18px 0;
-  height: calc(100% - 36px);
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  overflow: hidden;
-  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45);
+.ep-media-page {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 0 14px;
 }
 
-.ep-media-head {
+/* 横版内容区很宽：限制阅读宽度，避免服务器行被拉得过长。 */
+html[data-layout='desktop'] .ep-media-page {
+  width: 100%;
+  max-width: 980px;
+  margin: 0 auto;
+}
+
+.ep-media-toolbar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
-  padding: 12px 12px 10px;
-  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+
+.ep-media-content {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .ep-media-title {
@@ -3536,13 +3527,6 @@ html[data-layout='desktop'] .ep-media-shell {
 .ep-media-icon:hover {
   border-color: var(--line);
   color: var(--accent);
-}
-
-.ep-media-body {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  padding: 10px 12px calc(16px + env(safe-area-inset-bottom, 0px));
 }
 
 .ep-media-empty {
@@ -3727,9 +3711,9 @@ html[data-layout='desktop'] .ep-media-shell {
 .ep-media-error {
   padding: 9px 12px;
   border-radius: 10px;
-  border: 1px solid rgba(255, 92, 92, 0.35);
-  background: rgba(255, 92, 92, 0.08);
-  color: #ff8d8d;
+  border: 1px solid var(--line2);
+  background: var(--accent-soft);
+  color: var(--t1);
   font-size: calc(10px * var(--ep-font-scale, 1));
   line-height: 1.6;
 }
@@ -3739,10 +3723,6 @@ html[data-layout='desktop'] .ep-media-shell {
   justify-content: flex-end;
   gap: 10px;
   padding-top: 4px;
-}
-
-body.media-open {
-  overflow: hidden;
 }
 
 .ep-media-section {

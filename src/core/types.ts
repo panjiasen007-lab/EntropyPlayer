@@ -284,7 +284,7 @@ export type RouteName =
   | 'play' | 'library' | 'path' | 'eq' | 'settings' | 'sacd' | 'mqa' | 'mini'
   | 'queue' | 'playlists' | 'mode-sleep' | 'recent' | 'formats' | 'devices' | 'lock'
   | 'interface' | 'shortcuts' | 'network' | 'diagnostics' | 'songinfo' | 'link'
-  | 'scan' | 'scan-custom' | 'add-folder' | 'add-files'
+  | 'scan' | 'scan-custom' | 'add-folder' | 'add-files' | 'media'
   | 'lyrics-online' | 'covers-online' | 'metadata' | 'tasks';
 
 /** 共享输出链路的真实状态（来自 Rust 音频后端）。 */

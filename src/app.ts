@@ -85,6 +85,7 @@ const ROUTE_LABELS: Record<string, string> = {
   path: '信号路径',
   eq: '31 段 EQ',
   settings: '设置',
+  media: '多媒体',
   sacd: 'SACD 逐轨',
   mqa: 'MQA 状态',
   mini: '迷你条 / 托盘',
@@ -802,7 +803,7 @@ const BACK_PARENT: Partial<Record<RouteName, RouteName>> = {
 };
 
 /** 页面栈：记录每一次真实进入的页面（含根标签），返回时严格后进先出。 */
-const ROOT_ROUTES: RouteName[] = ['play', 'library', 'settings'];
+const ROOT_ROUTES: RouteName[] = ['play', 'library', 'settings', 'media'];
 const NAV_STACK_LIMIT = 50;
 let navStack: RouteName[] = [];
 /** 从旧入口进入「播放队列」时：安卓端不再有独立页面，改为打开播放页的播放列表浮层。 */
@@ -938,6 +939,16 @@ function navigate(next: RouteName, record: boolean): void {
     if (navStack.length > NAV_STACK_LIMIT) navStack.splice(0, navStack.length - NAV_STACK_LIMIT);
   }
   route = next;
+  if (next === 'media') {
+    // 从导航进入多媒体时总是回到服务器列表页。
+    mediaFormOpen = false;
+    mediaEditingId = null;
+    mediaError = '';
+    mediaActive = null;
+    mediaEntries = [];
+    mediaPath = '';
+    mediaParent = null;
+  }
   // 离开曲库时清除搜索词，回来时恢复未搜索状态（输入框 DOM 一并清空）。
   if (next !== 'library' && engine.ui.libraryQuery) clearLibrarySearch();
   paletteOpen = false;
@@ -1378,7 +1389,9 @@ function render(): void {
   // 布局类型写进 <html>：mobile=竖版；desktop=横版（桌面三栏外壳）。
   document.documentElement.dataset.layout = mobile ? 'mobile' : 'desktop';
   let mobileTemplate: string | null =
-    MOBILE[route] ?? MOBILE_IMPORT[route] ?? (route === 'lock' ? MOBILE.lock : null);
+    route === 'media'
+      ? mediaMobileTemplate()
+      : MOBILE[route] ?? MOBILE_IMPORT[route] ?? (route === 'lock' ? MOBILE.lock : null);
   if (!mobileTemplate && (mobile || isAndroidPlatform())) mobileTemplate = mobileFallbackHTML(route);
   let body = '';
 
@@ -1386,7 +1399,7 @@ function render(): void {
     body = `<div class="ep-app ep-mobile-app">${phoneScreenHTML(mobileTemplate)}</div>`;
   } else if (route === 'mini' && DESKTOP.mini) {
     body = `<div class="ep-app ep-mini-app">${DESKTOP.mini}</div>`;
-  } else if (isAndroidPlatform() && route !== 'play' && mobileTemplate) {
+  } else if ((isAndroidPlatform() || route === 'media') && route !== 'play' && mobileTemplate) {
     // 安卓横版内容页：桌面三栏外壳 + 竖版页面内容，功能与竖版完全一致，只按宽屏重排。
     body = `<div class="ep-app">${landscapePageHTML(mobileTemplate, landscapeGroup(route))}</div>`;
   } else {
@@ -1747,6 +1760,14 @@ function hydrateRoute(snapshot: Snapshot): void {
     injectPlaySleep();
     pruneDesktopOnlyPlayControls();
     mountMobilePlayLayout();
+  }
+  if (route === 'media') {
+    // 多媒体是一级页面：首次进入时填充内容并拉取服务器列表。
+    const host = document.querySelector<HTMLElement>('[data-media-page]');
+    if (host && !host.childElementCount) {
+      renderMediaCenter();
+      void refreshMediaServers();
+    }
   }
   if (route === 'playlists') {
     renderPlaylists();
@@ -3541,9 +3562,12 @@ function phoneScreenHTML(template: string): string {
   return screen ? screen.outerHTML : template;
 }
 
+/** 一级导航分组：播放 / 曲库 / 多媒体 / 设置。 */
+type NavGroup = 'play' | 'library' | 'media' | 'settings';
+
 /** 竖版补充页：桌面页没有手机模板时，把内容区搬进手机壳，避免在手机上渲染桌面窗口。 */
 const MOBILE_FALLBACK: Partial<
-  Record<RouteName, { active: 'play' | 'library' | 'settings'; back: RouteName }>
+  Record<RouteName, { active: NavGroup; back: RouteName }>
 > = {
   playlists: { active: 'library', back: 'library' },
   recent: { active: 'library', back: 'library' },
@@ -3558,7 +3582,7 @@ const MOBILE_FALLBACK: Partial<
 };
 
 /** 生成竖版底部导航栏的 HTML。 */
-function phoneNavHTML(active: 'play' | 'library' | 'settings'): string {
+function phoneNavHTML(active: NavGroup): string {
   const items = [
     { key: 'play', icon: '#i-now', label: '播放' },
     { key: 'library', icon: '#i-lib', label: '曲库' },
@@ -3610,7 +3634,7 @@ function mobileFallbackHTML(routeName: RouteName): string | null {
 }
 
 /** 横版内容页所属的导航分组（决定左侧导航高亮）。 */
-function landscapeGroup(routeName: RouteName): 'play' | 'library' | 'settings' {
+function landscapeGroup(routeName: RouteName): NavGroup {
   const fallback = MOBILE_FALLBACK[routeName];
   if (fallback) return fallback.active;
   switch (routeName) {
@@ -3618,6 +3642,8 @@ function landscapeGroup(routeName: RouteName): 'play' | 'library' | 'settings' {
     case 'eq':
     case 'queue':
       return 'play';
+    case 'media':
+      return 'media';
     case 'library':
     case 'playlists':
     case 'recent':
@@ -3639,7 +3665,7 @@ function landscapeGroup(routeName: RouteName): 'play' | 'library' | 'settings' {
  * 横版的曲库 / 设置 / 扫描等页面直接复用竖版模板，功能与竖版逐一对应，
  * 只是把窄栏内容按宽屏重排（卡片多列、设置分组铺开），不再维护两套页面。
  */
-function landscapePageHTML(template: string, active: 'play' | 'library' | 'settings'): string {
+function landscapePageHTML(template: string, active: NavGroup): string {
   const holder = document.createElement('div');
   holder.innerHTML = template;
   const screen = holder.querySelector('.phone-screen') ?? holder;
@@ -3678,6 +3704,16 @@ function landscapePageHTML(template: string, active: 'play' | 'library' | 'setti
       </div>
     </div>
   </div>`;
+}
+
+/** 多媒体页的竖版外壳：与播放 / 曲库 / 设置同一套手机模板，不使用弹层。 */
+function mediaMobileTemplate(): string {
+  return `<div class="phone"><div class="notch"></div><div class="phone-screen">
+    <div class="phone-status"><span>10:24</span><span>5G ▮▮▮ 82%</span></div>
+    <div class="phone-head"><span></span><b>多媒体</b><span></span></div>
+    <div class="phone-body ep-media-page-body" data-media-page></div>
+    ${phoneNavHTML('media')}
+  </div></div>`;
 }
 
 /** 生成触发整页重绘的结构签名。 */
@@ -10688,7 +10724,7 @@ function onAppClick(event: MouseEvent): void {
   const sideItem = target.closest<HTMLElement>('.side-item');
   if (sideItem) {
     if ((sideItem.textContent ?? '').includes('多媒体')) {
-      openMediaCenter();
+      navTo('media');
       return;
     }
     const next = navFromText(sideItem.textContent);
@@ -10698,7 +10734,7 @@ function onAppClick(event: MouseEvent): void {
   const railItem = target.closest<HTMLElement>('.cx-rail span');
   if (railItem) {
     if (railItem.getAttribute('title') === '多媒体') {
-      openMediaCenter();
+      navTo('media');
       return;
     }
     const next = navFromText(railItem.getAttribute('title'));
@@ -10744,7 +10780,7 @@ function onAppClick(event: MouseEvent): void {
   const phoneNav = target.closest<HTMLElement>('.phone-nav > div, .pp-nav > div');
   if (phoneNav) {
     if ((phoneNav.textContent ?? '').includes('多媒体')) {
-      openMediaCenter();
+      navTo('media');
       return;
     }
     const next = navFromText(phoneNav.textContent);
@@ -11715,36 +11751,42 @@ let mediaError = '';
 let mediaDlnaDevices: { name: string; controlUrl: string }[] = [];
 let mediaDlnaLoading = false;
 
-function mediaDom(): HTMLElement | null {
-  return document.querySelector<HTMLElement>('.ep-media-center');
+/** 多媒体页面的内容骨架：与播放 / 曲库 / 设置同一套页面外壳，不再是弹层。 */
+function mediaPageHTML(): string {
+  const title = mediaFormOpen
+    ? mediaEditingId
+      ? '编辑服务器'
+      : '添加服务器'
+    : mediaActive
+      ? mediaActive.name
+      : '局域网媒体服务器';
+  const subtitle = mediaActive
+    ? `${mediaProtocolLabel(mediaActive.protocol)} · ${mediaActive.host}:${mediaActive.port}`
+    : '自动发现并播放 NAS / WebDAV / SMB 中的音乐';
+  const back =
+    mediaFormOpen || mediaActive
+      ? '<button type="button" class="ep-media-ghost" data-media-back>‹ 返回</button>'
+      : '';
+  const body = mediaFormOpen
+    ? mediaFormHTML()
+    : mediaActive
+      ? mediaBrowserHTML()
+      : mediaServerListHTML();
+  return `<div class="ep-media-page">
+    <div class="ep-media-toolbar">
+      <div class="ep-media-title"><b>${esc(title)}</b><span>${esc(subtitle)}</span></div>
+      ${back}
+      <button type="button" class="ep-media-ghost" data-media-refresh>刷新</button>
+    </div>
+    <div class="ep-media-content">${body}</div>
+  </div>`;
 }
 
-function ensureMediaDom(): HTMLElement {
-  const existing = mediaDom();
-  if (existing) return existing;
-  const root = document.createElement('div');
-  root.className = 'ep-media-center';
-  root.hidden = true;
-  root.innerHTML = '<div class="ep-media-shell" role="dialog" aria-modal="true"></div>';
-  document.body.appendChild(root);
-  return root;
-}
-
-/** 打开多媒体页（局域网媒体）。 */
-function openMediaCenter(): void {
-  const root = ensureMediaDom();
-  root.hidden = false;
-  document.body.classList.add('media-open');
-  mediaFormOpen = false;
-  mediaEditingId = null;
-  mediaError = '';
-  void refreshMediaServers();
-}
-
-function closeMediaCenter(): void {
-  const root = mediaDom();
-  if (root) root.hidden = true;
-  document.body.classList.remove('media-open');
+/** 把当前服务器 / 目录 / 表单状态写回页面内容区。 */
+function renderMediaCenter(): void {
+  const host = document.querySelector<HTMLElement>('[data-media-page]');
+  if (!host) return;
+  host.innerHTML = mediaPageHTML();
 }
 
 async function refreshMediaServers(): Promise<void> {
@@ -11769,34 +11811,6 @@ function mediaEntrySize(size: number): string {
   if (size >= 1024 * 1024 * 1024) return `${(size / 1024 / 1024 / 1024).toFixed(1)} GB`;
   if (size >= 1024 * 1024) return `${(size / 1024 / 1024).toFixed(1)} MB`;
   return `${Math.max(1, Math.round(size / 1024))} KB`;
-}
-
-function renderMediaCenter(): void {
-  const root = mediaDom();
-  const shell = root?.querySelector<HTMLElement>('.ep-media-shell');
-  if (!shell) return;
-  const header = `
-    <div class="ep-media-head">
-      <button type="button" class="ep-media-icon" data-media-back aria-label="返回">
-        <svg><use href="#i-back"></use></svg>
-      </button>
-      <div class="ep-media-title">
-        <b>多媒体</b>
-        <span>${mediaActive ? `${esc(mediaActive.name)} · ${mediaProtocolLabel(mediaActive.protocol)}` : '局域网媒体服务器'}</span>
-      </div>
-      <button type="button" class="ep-media-icon" data-media-refresh aria-label="刷新">刷新</button>
-      <button type="button" class="ep-media-icon" data-media-close aria-label="关闭">×</button>
-    </div>`;
-
-  let body = '';
-  if (mediaFormOpen) {
-    body = mediaFormHTML();
-  } else if (!mediaActive) {
-    body = mediaServerListHTML();
-  } else {
-    body = mediaBrowserHTML();
-  }
-  shell.innerHTML = `${header}<div class="ep-media-body">${body}</div>`;
 }
 
 function mediaServerListHTML(): string {
@@ -11970,16 +11984,7 @@ function playAllMedia(): void {
 
 function onMediaClick(event: MouseEvent): void {
   const target = event.target as HTMLElement;
-  const root = mediaDom();
-  if (!root || root.hidden) return;
-  if (target === root || target.classList.contains('ep-media-center')) {
-    closeMediaCenter();
-    return;
-  }
-  if (target.closest('[data-media-close]')) {
-    closeMediaCenter();
-    return;
-  }
+  if (!target.closest('.ep-media-page')) return;
   if (target.closest('[data-media-back]')) {
     if (mediaFormOpen) {
       mediaFormOpen = false;
@@ -11991,8 +11996,6 @@ function onMediaClick(event: MouseEvent): void {
       mediaEntries = [];
       mediaPath = '';
       renderMediaCenter();
-    } else {
-      closeMediaCenter();
     }
     return;
   }
@@ -12130,9 +12133,6 @@ document.addEventListener('submit', (event) => {
     event.preventDefault();
     void submitMediaForm(form);
   }
-});
-document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && mediaDom() && !mediaDom()!.hidden) closeMediaCenter();
 });
 
 route = ROUTE_LABELS[route] ? route : 'play';
