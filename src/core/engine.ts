@@ -2615,10 +2615,11 @@ export class PlayerEngine {
     scanned: number;
     total: number;
     subnet: string;
+    local: string;
     found: { host: string; protocol: string }[];
     error: string;
   }> {
-    const empty = { running: false, scanned: 0, total: 0, subnet: '', found: [] as { host: string; protocol: string }[], error: '' };
+    const empty = { running: false, scanned: 0, total: 0, subnet: '', local: '', found: [] as { host: string; protocol: string }[], error: '' };
     if (!this.backend) return empty;
     try {
       const raw = await invokeIpc<string>('lan_discover_status');
@@ -2627,6 +2628,7 @@ export class PlayerEngine {
         scanned?: number;
         total?: number;
         subnet?: string;
+        local?: string;
         found?: { host: string; protocol: string }[];
         error?: string;
       };
@@ -2635,6 +2637,7 @@ export class PlayerEngine {
         scanned: Number(parsed.scanned) || 0,
         total: Number(parsed.total) || 0,
         subnet: parsed.subnet ?? '',
+        local: parsed.local ?? '',
         found: Array.isArray(parsed.found) ? parsed.found : [],
         error: parsed.error ?? '',
       };
@@ -2729,6 +2732,22 @@ export class PlayerEngine {
       return { ok: parsed.ok === true, message: parsed.message, candidates: parsed.candidates };
     } catch (error) {
       return { ok: false, message: (error as Error).message };
+    }
+  }
+
+  /** 主机连通性诊断（路由 / 关键端口），添加服务器失败时用于提示。 */
+  async lanDiagnose(host: string): Promise<{ ok: boolean; lines: { label: string; ok: boolean; detail: string }[] }> {
+    const empty = { ok: false, lines: [] as { label: string; ok: boolean; detail: string }[] };
+    if (!this.backend) return empty;
+    try {
+      const raw = await invokeIpc<string>('lan_diagnose', { host });
+      const parsed = JSON.parse(raw) as {
+        ok?: boolean;
+        lines?: { label: string; ok: boolean; detail: string }[];
+      };
+      return { ok: parsed.ok === true, lines: parsed.lines ?? [] };
+    } catch {
+      return empty;
     }
   }
 

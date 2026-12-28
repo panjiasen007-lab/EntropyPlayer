@@ -707,6 +707,39 @@ fn tcp_open(host: &str, port: u16, timeout_ms: u64) -> bool {
     TcpStream::connect_timeout(&addr, Duration::from_millis(timeout_ms)).is_ok()
 }
 
+/// 主机连通性诊断：路由是否可达 + 关键端口能否建连，用于「添加服务器」失败时给出可读原因。
+pub fn diagnose(host: &str) -> Vec<(String, bool, String)> {
+    let host = host.trim();
+    let mut out: Vec<(String, bool, String)> = Vec::new();
+    if host.is_empty() {
+        return vec![("地址".into(), false, "请填写服务器地址".into())];
+    }
+    match std::net::UdpSocket::bind("0.0.0.0:0").and_then(|socket| socket.connect((host, 9))) {
+        Ok(_) => out.push(("网络".into(), true, "存在到该地址的路由".into())),
+        Err(error) => out.push(("网络".into(), false, format!("无可用路由：{error}"))),
+    }
+    for (label, port) in [
+        ("SMB 445", 445u16),
+        ("HTTP 80", 80),
+        ("LMS 9000", 9000),
+        ("WebDAV 5005", 5005),
+    ] {
+        let started = std::time::Instant::now();
+        let Ok(addr) = format!("{host}:{port}").parse::<std::net::SocketAddr>() else {
+            continue;
+        };
+        match TcpStream::connect_timeout(&addr, Duration::from_millis(2500)) {
+            Ok(_) => out.push((
+                label.to_string(),
+                true,
+                format!("可连接 · {} ms", started.elapsed().as_millis()),
+            )),
+            Err(error) => out.push((label.to_string(), false, format!("{error}"))),
+        }
+    }
+    out
+}
+
 /// 解析用户输入：支持 IP / 主机名 / `smb://host/share` / `http(s)://host:port/path`。
 fn parse_probe_input(input: &str) -> (String, String, String, u16) {
     let trimmed = input.trim();
@@ -743,7 +776,7 @@ pub fn probe(input: &str, username: &str, password: &str) -> Result<Vec<ProbeCan
     let wants_http = scheme != "smb";
     if wants_smb {
         let smb_port = if port != 0 { port } else { 445 };
-        if tcp_open(&host, smb_port, 800) {
+        if tcp_open(&host, smb_port, 2500) {
             let shares = smb_shares(&host, smb_port, username, password)
                 .map(|list| list.into_iter().map(|(name, _)| name).collect::<Vec<_>>())
                 .unwrap_or_default();
@@ -1067,6 +1100,8 @@ struct DiscoveryState {
     scanned: u32,
     total: u32,
     subnet: String,
+    /// 默认路由上的本机地址：被 VPN / 移动数据接管时可据此判断。
+    local: String,
     hosts: Vec<String>,
     error: String,
 }
@@ -1109,6 +1144,7 @@ pub fn discover_start() -> Result<(), String> {
         state.scanned = 0;
         state.total = total;
         state.subnet = subnet_label;
+        state.local = lan_ip().unwrap_or_default();
         state.hosts.clear();
         state.error.clear();
     }
@@ -1150,7 +1186,7 @@ pub fn discover_start() -> Result<(), String> {
                     let (a, b, c, host) = jobs[index];
                     if let Ok(addr) = format!("{a}.{b}.{c}.{host}:445").parse::<std::net::SocketAddr>() {
                         // 445 能建立 TCP 连接即视为 SMB 服务器。
-                        if TcpStream::connect_timeout(&addr, Duration::from_millis(320)).is_ok() {
+                        if TcpStream::connect_timeout(&addr, Duration::from_millis(600)).is_ok() {
                             found
                                 .lock()
                                 .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -1192,11 +1228,12 @@ pub fn discover_status_json() -> String {
         .collect::<Vec<_>>()
         .join(",");
     format!(
-        "{{\"ok\":true,\"running\":{},\"scanned\":{},\"total\":{},\"subnet\":{},\"found\":[{}],\"error\":{}}}",
+        "{{\"ok\":true,\"running\":{},\"scanned\":{},\"total\":{},\"subnet\":{},\"local\":{},\"found\":[{}],\"error\":{}}}",
         state.running,
         state.scanned,
         state.total,
         json(&state.subnet),
+        json(&state.local),
         found,
         json(&state.error)
     )

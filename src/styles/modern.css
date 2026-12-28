@@ -3749,6 +3749,45 @@ html[data-layout='desktop'] .ep-media-page {
   line-height: 1.6;
 }
 
+/* 探测失败时的连通性诊断：逐项列出路由 / 端口结果。 */
+.ep-media-diag {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+}
+
+.ep-media-diag-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: calc(10px * var(--ep-font-scale, 1));
+  color: var(--t2);
+}
+
+.ep-media-diag-row b {
+  flex: none;
+  min-width: 74px;
+  font-weight: 500;
+  color: var(--t1);
+}
+
+.ep-media-diag-row span:last-child {
+  min-width: 0;
+  word-break: break-all;
+}
+
+.ep-media-diag-row .ok {
+  color: var(--t2);
+}
+
+.ep-media-diag-row .bad {
+  color: var(--t1);
+  font-weight: 600;
+}
+
 .ep-media-form-actions {
   display: flex;
   justify-content: flex-end;

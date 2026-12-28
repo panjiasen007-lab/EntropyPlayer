@@ -955,11 +955,12 @@ function navigate(next: RouteName, record: boolean): void {
     mediaFormAdvanced = false;
     mediaProbeError = '';
     mediaProbeCandidates = [];
+    mediaProbeDiag = [];
     mediaProbeLoading = false;
     mediaDlnaSearched = false;
     if (!mediaScan.running && mediaScan.scanned > 0) {
       // 上次扫描已完成：进入页面时重新扫一遍，服务器变动能被及时发现。
-      mediaScan = { running: false, scanned: 0, total: 0, subnet: mediaScan.subnet, found: [], error: '' };
+      mediaScan = { ...mediaScan, running: false, scanned: 0, total: 0, found: [], error: '' };
     }
   }
   // 离开曲库时清除搜索词，回来时恢复未搜索状态（输入框 DOM 一并清空）。
@@ -11775,6 +11776,8 @@ let mediaProbeError = '';
 let mediaQuickAddress = '';
 let mediaQuickUser = '';
 let mediaProbeCredentials = { username: '', password: '' };
+/** 探测失败时的连通性诊断结果（路由 / 端口）。 */
+let mediaProbeDiag: { label: string; ok: boolean; detail: string }[] = [];
 let mediaProbeCandidates: {
   protocol: string;
   host: string;
@@ -11790,10 +11793,11 @@ type MediaDiscovery = {
   scanned: number;
   total: number;
   subnet: string;
+  local: string;
   found: { host: string; protocol: string }[];
   error: string;
 };
-let mediaScan: MediaDiscovery = { running: false, scanned: 0, total: 0, subnet: '', found: [], error: '' };
+let mediaScan: MediaDiscovery = { running: false, scanned: 0, total: 0, subnet: '', local: '', found: [], error: '' };
 let mediaScanPolling = false;
 /** 正在查看共享列表的主机；点击发现结果后展开该主机的共享。 */
 let mediaSharesHost: string | null = null;
@@ -11855,7 +11859,7 @@ async function refreshMediaServers(): Promise<void> {
 /** 开始扫描局域网：先点亮进度再发请求，点击后立即有反馈。 */
 async function startMediaDiscovery(): Promise<void> {
   if (mediaScan.running) return;
-  mediaScan = { running: true, scanned: 0, total: 254, subnet: mediaScan.subnet, found: [], error: '' };
+  mediaScan = { ...mediaScan, running: true, scanned: 0, total: 254, found: [], error: '' };
   renderMediaCenter();
   const started = await engine.lanDiscoverStart();
   if (!started.ok) {
@@ -11895,7 +11899,7 @@ function mediaDiscoveryHTML(): string {
     : scan.running
       ? `正在扫描 ${scan.subnet || '局域网'} · ${scan.scanned}/${scan.total}，已发现 ${scan.found.length} 台`
       : scan.scanned
-        ? `扫描完成 · ${scan.subnet} · 发现 ${scan.found.length} 台 SMB 服务器`
+        ? `扫描完成 · ${scan.subnet}${scan.local ? `（本机 ${scan.local}）` : ''} · 发现 ${scan.found.length} 台 SMB 服务器`
         : '点击「搜索服务器」扫描同一网段的 SMB 主机（端口 445）';
   const saved = new Set(
     mediaServers.filter((server) => server.protocol === 'smb').map((server) => server.host),
@@ -12024,6 +12028,7 @@ async function addProbedServer(
   mediaFormAdvanced = false;
   mediaProbeCandidates = [];
   mediaProbeError = '';
+  mediaProbeDiag = [];
   await refreshMediaServers();
   if (result.id) await openMediaServer(result.id);
 }
@@ -12134,6 +12139,21 @@ function mediaDlnaHTML(): string {
   </div>`;
 }
 
+/** 从输入里取出主机名（去掉协议前缀、路径与端口）。 */
+function mediaHostOf(input: string): string {
+  let rest = input.trim();
+  for (const prefix of ['smb://', 'http://', 'https://']) {
+    if (rest.toLowerCase().startsWith(prefix)) {
+      rest = rest.slice(prefix.length);
+      break;
+    }
+  }
+  rest = rest.split('/')[0];
+  const colon = rest.lastIndexOf(':');
+  if (colon > 0 && /^\d+$/.test(rest.slice(colon + 1))) rest = rest.slice(0, colon);
+  return rest;
+}
+
 /** 快速添加：只需地址（账号可选），自动识别 SMB 共享 / WebDAV。 */
 function mediaQuickFormHTML(): string {
   const candidates = mediaProbeCandidates.map(mediaCandidateHTML).join('');
@@ -12149,6 +12169,17 @@ function mediaQuickFormHTML(): string {
         <input name="password" type="password" autocomplete="current-password" />
       </label>
       ${mediaProbeError ? `<div class="ep-media-error">${esc(mediaProbeError)}</div>` : ''}
+      ${mediaProbeDiag.length
+        ? `<div class="ep-media-diag">
+            ${mediaProbeDiag
+              .map(
+                (line) =>
+                  `<div class="ep-media-diag-row"><span class="${line.ok ? 'ok' : 'bad'}">${line.ok ? '✓' : '×'}</span><b>${esc(line.label)}</b><span>${esc(line.detail)}</span></div>`,
+              )
+              .join('')}
+            <div class="ep-media-section-note">若全部超时 / 不可达：请确认手机与服务器连在同一个 Wi-Fi、路由器未开启 AP 隔离，并检查系统是否禁止了本应用的局域网联网权限。</div>
+          </div>`
+        : ''}
       <div class="ep-media-form-actions">
         <button type="button" class="ep-media-ghost" data-media-advanced>手动配置</button>
         <button type="submit" class="ep-media-primary">${mediaProbeLoading ? '正在扫描…' : '连接并扫描'}</button>
@@ -12475,6 +12506,7 @@ function onMediaClick(event: MouseEvent): void {
     mediaError = '';
     mediaProbeError = '';
     mediaProbeCandidates = [];
+    mediaProbeDiag = [];
     renderMediaCenter();
     return;
   }
@@ -12503,6 +12535,7 @@ function onMediaClick(event: MouseEvent): void {
     mediaError = '';
     mediaProbeError = '';
     mediaProbeCandidates = [];
+    mediaProbeDiag = [];
     mediaFormAdvanced = false;
     renderMediaCenter();
     return;
@@ -12606,6 +12639,7 @@ async function submitMediaForm(form: HTMLFormElement): Promise<void> {
     mediaProbeLoading = true;
     mediaProbeError = '';
     mediaProbeCandidates = [];
+    mediaProbeDiag = [];
     renderMediaCenter();
     const probed = await engine.lanProbe(address, username, password);
     mediaProbeLoading = false;
@@ -12615,6 +12649,9 @@ async function submitMediaForm(form: HTMLFormElement): Promise<void> {
       mediaProbeCandidates = probed.candidates ?? [];
       if (!mediaProbeCandidates.length) {
         mediaProbeError = '没有识别到 SMB 共享或 WebDAV 服务，请检查地址，或用「手动配置」指定端口 / 路径';
+        // 失败时立刻做一次路由 / 端口诊断，把「为什么连不上」显示出来。
+        const diag = await engine.lanDiagnose(mediaHostOf(address));
+        mediaProbeDiag = diag.lines;
       }
     }
     renderMediaCenter();

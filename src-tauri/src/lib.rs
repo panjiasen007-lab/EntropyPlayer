@@ -1614,6 +1614,23 @@ fn lan_probe(payload: String) -> String {
     }
 }
 
+/// 主机连通性诊断：返回路由与关键端口的尝试结果（添加失败时展示原因）。
+#[tauri::command(async)]
+fn lan_diagnose(host: String) -> String {
+    let lines: Vec<String> = lan::diagnose(&host)
+        .iter()
+        .map(|(label, ok, detail)| {
+            format!(
+                "{{\"label\":{},\"ok\":{},\"detail\":{}}}",
+                entropy_ipc::json_string(label),
+                ok,
+                entropy_ipc::json_string(detail)
+            )
+        })
+        .collect();
+    format!("{{\"ok\":true,\"lines\":[{}]}}", lines.join(","))
+}
+
 /// 递归收集目录下的音频文件（播放全部 / 加入队列）。
 #[tauri::command(async)]
 fn lan_collect(server_id: String, path: String) -> String {
@@ -4223,6 +4240,7 @@ pub fn run() {
             lan_servers,
             lan_add_server,
             lan_probe,
+            lan_diagnose,
             lan_collect,
             lan_enqueue,
             tracks_meta,
