@@ -8,12 +8,18 @@
 //!   （UAC2 RAW_DATA 常用 32-bit 槽，即每帧 32 个 DSD 位）。
 
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::net::TcpStream;
 use std::path::Path;
+use std::time::Duration;
 
 use entropy_core::{DsdTransport, ErrorCode};
 
 use crate::AudioError;
+
+/// 可随机读取的字节源：本地文件与局域网 HTTP 流共用。
+pub trait ReadSeek: Read + Seek + Send {}
+impl<T: Read + Seek + Send> ReadSeek for T {}
 
 pub const DOP_MARKER_A: u8 = 0x05;
 pub const DOP_MARKER_B: u8 = 0xFA;
@@ -76,16 +82,18 @@ fn dsd_error(context: &str, message: impl std::fmt::Display) -> AudioError {
     )
 }
 
-fn read_u32(file: &mut File) -> Result<u32, AudioError> {
+fn read_u32(reader: &mut dyn Read) -> Result<u32, AudioError> {
     let mut bytes = [0u8; 4];
-    file.read_exact(&mut bytes)
+    reader
+        .read_exact(&mut bytes)
         .map_err(|error| dsd_error("读取失败", error))?;
     Ok(u32::from_le_bytes(bytes))
 }
 
-fn read_u64(file: &mut File) -> Result<u64, AudioError> {
+fn read_u64(reader: &mut dyn Read) -> Result<u64, AudioError> {
     let mut bytes = [0u8; 8];
-    file.read_exact(&mut bytes)
+    reader
+        .read_exact(&mut bytes)
         .map_err(|error| dsd_error("读取失败", error))?;
     Ok(u64::from_le_bytes(bytes))
 }
@@ -102,8 +110,14 @@ pub fn read_dsf_info(path: &Path) -> Result<DsfInfo, AudioError> {
         .metadata()
         .map(|meta| meta.len())
         .map_err(|error| dsd_error("无法读取文件大小", error))?;
+    read_dsf_info_from(&mut file, total_len)
+}
+
+/// 从任意随机读取源解析 DSF 头（局域网流用，无需完整下载）。
+fn read_dsf_info_from(reader: &mut dyn ReadSeek, total_len: u64) -> Result<DsfInfo, AudioError> {
     let mut magic = [0u8; 4];
-    file.read_exact(&mut magic)
+    reader
+        .read_exact(&mut magic)
         .map_err(|_| dsd_error("文件过短", "缺少 DSD 头"))?;
     if &magic != DSF_MAGIC {
         return Err(AudioError::new(
@@ -111,13 +125,14 @@ pub fn read_dsf_info(path: &Path) -> Result<DsfInfo, AudioError> {
             "不是 DSF 文件（仅支持 DSF；DFF 请走 PCM 回退）",
         ));
     }
-    let header_size = read_u64(&mut file)?;
-    let _file_size = read_u64(&mut file)?;
-    let _metadata_offset = read_u64(&mut file)?;
+    let header_size = read_u64(reader)?;
+    let _file_size = read_u64(reader)?;
+    let _metadata_offset = read_u64(reader)?;
     if header_size < 28 {
         return Err(dsd_error("头部损坏", "DSD chunk 长度异常"));
     }
-    file.seek(SeekFrom::Start(header_size))
+    reader
+        .seek(SeekFrom::Start(header_size))
         .map_err(|error| dsd_error("定位失败", error))?;
 
     let mut info: Option<DsfInfo> = None;
@@ -126,24 +141,24 @@ pub fn read_dsf_info(path: &Path) -> Result<DsfInfo, AudioError> {
     let mut cursor = header_size;
     while cursor + 12 <= total_len {
         let mut id = [0u8; 4];
-        if file.read_exact(&mut id).is_err() {
+        if reader.read_exact(&mut id).is_err() {
             break;
         }
-        let size = read_u64(&mut file)?;
+        let size = read_u64(reader)?;
         if size < 12 {
             break;
         }
         let body_len = size - 12;
         if &id == FMT_MAGIC {
-            let _version = read_u32(&mut file)?;
-            let format_id = read_u32(&mut file)?;
-            let _channel_type = read_u32(&mut file)?;
-            let channels = read_u32(&mut file)?;
-            let sample_rate = read_u32(&mut file)?;
-            let bits_per_sample = read_u32(&mut file)?;
-            let sample_count = read_u64(&mut file)?;
-            let block_size = read_u32(&mut file)?;
-            let _reserved = read_u32(&mut file)?;
+            let _version = read_u32(reader)?;
+            let format_id = read_u32(reader)?;
+            let _channel_type = read_u32(reader)?;
+            let channels = read_u32(reader)?;
+            let sample_rate = read_u32(reader)?;
+            let bits_per_sample = read_u32(reader)?;
+            let sample_count = read_u64(reader)?;
+            let block_size = read_u32(reader)?;
+            let _reserved = read_u32(reader)?;
             if format_id != 0 {
                 return Err(AudioError::new(
                     ErrorCode::FormatUnsupported,
@@ -173,7 +188,8 @@ pub fn read_dsf_info(path: &Path) -> Result<DsfInfo, AudioError> {
             });
             let consumed = 40u64.min(body_len);
             if body_len > consumed {
-                file.seek(SeekFrom::Current((body_len - consumed) as i64))
+                reader
+                    .seek(SeekFrom::Current((body_len - consumed) as i64))
                     .map_err(|error| dsd_error("跳过扩展字段失败", error))?;
             }
         } else if &id == DATA_MAGIC {
@@ -181,7 +197,8 @@ pub fn read_dsf_info(path: &Path) -> Result<DsfInfo, AudioError> {
             data_len = body_len.min(total_len.saturating_sub(data_offset));
             break;
         } else {
-            file.seek(SeekFrom::Current(body_len as i64))
+            reader
+                .seek(SeekFrom::Current(body_len as i64))
                 .map_err(|error| dsd_error("跳过头块失败", error))?;
         }
         cursor += size;
@@ -196,10 +213,261 @@ pub fn read_dsf_info(path: &Path) -> Result<DsfInfo, AudioError> {
     Ok(info)
 }
 
-fn read_exact_or_eof(file: &mut File, buf: &mut [u8]) -> Result<usize, AudioError> {
+/// 局域网流（本机 HTTP 代理）按 Range 随机读取的字节源。
+///
+/// 直驱 DSD 需要随机访问 DSF 数据块；局域网曲目只有 `http://127.0.0.1:<port>/<token>`
+/// 这样的代理地址，没有本地文件。这里用 HTTP Range 请求按 4 MB 窗口预读，
+/// 保持顺序播放（每次约几秒音频）只发一次请求，跳转时重新定位。
+pub struct HttpRangeReader {
+    host: String,
+    port: u16,
+    path: String,
+    pos: u64,
+    total: u64,
+    buf: Vec<u8>,
+    buf_start: u64,
+}
+
+/// 首包只取 256 KB：DSF 头很小，起播延迟主要取决于第一个 Range 请求。
+const HTTP_FIRST_CHUNK: usize = 256 * 1024;
+/// 顺序播放的预读窗口：DSD64 约 5 秒音频，DSD256 约 1.4 秒。
+const HTTP_CHUNK: usize = 4 * 1024 * 1024;
+
+fn parse_http_url(url: &str) -> Result<(String, u16, String), AudioError> {
+    let rest = url.strip_prefix("http://").ok_or_else(|| {
+        AudioError::new(ErrorCode::FormatUnsupported, "仅支持 http:// 局域网流地址")
+    })?;
+    let (authority, path) = match rest.find('/') {
+        Some(index) => (&rest[..index], &rest[index..]),
+        None => (rest, "/"),
+    };
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, port)) => (
+            host.to_string(),
+            port.parse::<u16>().unwrap_or(80),
+        ),
+        None => (authority.to_string(), 80),
+    };
+    if host.is_empty() {
+        return Err(dsd_error("地址无效", "缺少主机名"));
+    }
+    Ok((host, port, path.to_string()))
+}
+
+/// 发一个 Range 请求，返回 (数据, 文件总长)。
+fn http_get_range(
+    host: &str,
+    port: u16,
+    path: &str,
+    start: u64,
+    end: u64,
+) -> Result<(Vec<u8>, u64), AudioError> {
+    let mut stream = TcpStream::connect((host, port))
+        .map_err(|error| dsd_error("连接流代理失败", error))?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
+    let request = format!(
+        "GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\nRange: bytes={start}-{end}\r\nAccept: */*\r\nConnection: close\r\n\r\n"
+    );
+    stream
+        .write_all(request.as_bytes())
+        .map_err(|error| dsd_error("发送读取请求失败", error))?;
+    let mut response = Vec::with_capacity(HTTP_FIRST_CHUNK);
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        match stream.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(size) => response.extend_from_slice(&buffer[..size]),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(dsd_error("读取流数据失败", error)),
+        }
+    }
+    let split = response
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .ok_or_else(|| dsd_error("响应无效", "缺少 HTTP 头部"))?;
+    let head = String::from_utf8_lossy(&response[..split]).to_string();
+    let body = response[split + 4..].to_vec();
+    let mut status = 0u16;
+    let mut total = 0u64;
+    for (index, line) in head.split("\r\n").enumerate() {
+        if index == 0 {
+            status = line
+                .split_whitespace()
+                .nth(1)
+                .and_then(|value| value.parse::<u16>().ok())
+                .unwrap_or(0);
+            continue;
+        }
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        if key.trim().eq_ignore_ascii_case("content-range") {
+            // 形如 `bytes 0-1023/4096`
+            if let Some((_, rest)) = value.trim().split_once('/') {
+                total = rest.trim().parse::<u64>().unwrap_or(0);
+            }
+        }
+    }
+    if status != 206 && status != 200 {
+        return Err(dsd_error("流代理返回错误", format!("HTTP {status}")));
+    }
+    if status == 200 && start > 0 {
+        // 代理没有按 Range 返回：无法在流中间定位（正常不会发生）。
+        return Err(dsd_error("流代理不支持 Range", format!("bytes={start}-")));
+    }
+    if total == 0 {
+        total = start + body.len() as u64;
+    }
+    Ok((body, total))
+}
+
+/// 发 HEAD + Range 探测：返回 (是否支持随机读取, 文件总长)。
+///
+/// 局域网流代理对 SMB / WebDAV 都能返回 `206 + Content-Range`；
+/// 少数 WebDAV 服务器没有长度（分块传输），代理只能整段回放，
+/// 这种情况下 DSD 直驱交给 PCM 回退，避免把整首 DSD 读进内存。
+fn http_probe_range(host: &str, port: u16, path: &str) -> Result<(bool, u64), AudioError> {
+    let mut stream = TcpStream::connect((host, port))
+        .map_err(|error| dsd_error("连接流代理失败", error))?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
+    let request = format!(
+        "HEAD {path} HTTP/1.1\r\nHost: {host}:{port}\r\nRange: bytes=0-0\r\nAccept: */*\r\nConnection: close\r\n\r\n"
+    );
+    stream
+        .write_all(request.as_bytes())
+        .map_err(|error| dsd_error("发送探测请求失败", error))?;
+    let mut response = Vec::new();
+    let mut buffer = [0u8; 8 * 1024];
+    loop {
+        match stream.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(size) => {
+                response.extend_from_slice(&buffer[..size]);
+                if response.windows(4).any(|window| window == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(dsd_error("读取探测响应失败", error)),
+        }
+    }
+    let head = String::from_utf8_lossy(&response).to_string();
+    let mut status = 0u16;
+    let mut total = 0u64;
+    let mut length = 0u64;
+    for (index, line) in head.split("\r\n").enumerate() {
+        if index == 0 {
+            status = line
+                .split_whitespace()
+                .nth(1)
+                .and_then(|value| value.parse::<u16>().ok())
+                .unwrap_or(0);
+            continue;
+        }
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        let key = key.trim();
+        let value = value.trim();
+        if key.eq_ignore_ascii_case("content-range") {
+            if let Some((_, rest)) = value.split_once('/') {
+                total = rest.trim().parse::<u64>().unwrap_or(0);
+            }
+        } else if key.eq_ignore_ascii_case("content-length") {
+            length = value.parse::<u64>().unwrap_or(0);
+        }
+    }
+    let range_ok = status == 206 && total > 0;
+    Ok((range_ok, if range_ok { total } else { length }))
+}
+
+impl HttpRangeReader {
+    pub fn open(url: &str) -> Result<Self, AudioError> {
+        let (host, port, path) = parse_http_url(url)?;
+        let (range_ok, total) = http_probe_range(&host, port, &path)?;
+        if !range_ok || total == 0 {
+            return Err(dsd_error(
+                "流代理不支持 Range",
+                "无法随机读取局域网 DSD，请使用 PCM 输出",
+            ));
+        }
+        let (buf, total) = http_get_range(&host, port, &path, 0, HTTP_FIRST_CHUNK as u64 - 1)?;
+        Ok(Self {
+            host,
+            port,
+            path,
+            pos: 0,
+            total,
+            buf,
+            buf_start: 0,
+        })
+    }
+
+    fn total(&self) -> u64 {
+        self.total
+    }
+
+    fn fill(&mut self, start: u64) -> Result<(), AudioError> {
+        if self.total == 0 || start >= self.total {
+            self.buf.clear();
+            return Ok(());
+        }
+        let end = start.saturating_add(HTTP_CHUNK as u64 - 1).min(self.total - 1);
+        let (buf, total) = http_get_range(&self.host, self.port, &self.path, start, end)?;
+        if total > self.total {
+            self.total = total;
+        }
+        self.buf_start = start;
+        self.buf = buf;
+        Ok(())
+    }
+}
+
+impl Read for HttpRangeReader {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        if out.is_empty() {
+            return Ok(0);
+        }
+        if self.total > 0 && self.pos >= self.total {
+            return Ok(0);
+        }
+        let buffered_end = self.buf_start + self.buf.len() as u64;
+        if self.pos < self.buf_start || self.pos >= buffered_end {
+            self.fill(self.pos)
+                .map_err(|error| io::Error::new(io::ErrorKind::Other, error.message))?;
+            if self.buf.is_empty() {
+                return Ok(0);
+            }
+        }
+        let offset = (self.pos - self.buf_start) as usize;
+        let take = self.buf.len().saturating_sub(offset).min(out.len());
+        if take == 0 {
+            return Ok(0);
+        }
+        out[..take].copy_from_slice(&self.buf[offset..offset + take]);
+        self.pos += take as u64;
+        Ok(take)
+    }
+}
+
+impl Seek for HttpRangeReader {
+    fn seek(&mut self, from: SeekFrom) -> io::Result<u64> {
+        let target = match from {
+            SeekFrom::Start(value) => value as i64,
+            SeekFrom::Current(delta) => self.pos as i64 + delta,
+            SeekFrom::End(delta) => self.total as i64 + delta,
+        };
+        self.pos = target.max(0) as u64;
+        Ok(self.pos)
+    }
+}
+
+fn read_exact_or_eof(reader: &mut dyn Read, buf: &mut [u8]) -> Result<usize, AudioError> {
     let mut filled = 0usize;
     while filled < buf.len() {
-        match file.read(&mut buf[filled..]) {
+        match reader.read(&mut buf[filled..]) {
             Ok(0) => break,
             Ok(size) => filled += size,
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
@@ -211,7 +479,7 @@ fn read_exact_or_eof(file: &mut File, buf: &mut [u8]) -> Result<usize, AudioErro
 
 /// 顺序读取 DSF 数据块组（每声道 block_size 字节，声道间按块交错）。
 pub struct DsfSource {
-    file: File,
+    reader: Box<dyn ReadSeek>,
     info: DsfInfo,
     block_index: u64,
     /// 首块内起始字节偏移（seek 后生效）。
@@ -230,15 +498,41 @@ impl DsfSource {
 
     /// 按指定字节粒度对齐打开：Native 32-bit 容器需要 4 字节对齐，否则槽内位序会错位。
     pub fn open_aligned(path: &Path, start_ms: u64, align: usize) -> Result<Self, AudioError> {
-        let info = read_dsf_info(path)?;
+        let mut file = File::open(path).map_err(|error| {
+            AudioError::new(
+                ErrorCode::PathUnreadable,
+                format!("无法打开 DSF 文件：{error}"),
+            )
+        })?;
+        let total_len = file
+            .metadata()
+            .map(|meta| meta.len())
+            .map_err(|error| dsd_error("无法读取文件大小", error))?;
+        let info = read_dsf_info_from(&mut file, total_len)?;
+        Self::from_info(Box::new(file), info, start_ms, align)
+    }
+
+    /// 打开局域网 DSF 流（本机 HTTP Range 代理），无需先下载整首。
+    pub fn open_url(url: &str, start_ms: u64) -> Result<Self, AudioError> {
+        Self::open_url_aligned(url, start_ms, 2)
+    }
+
+    pub fn open_url_aligned(url: &str, start_ms: u64, align: usize) -> Result<Self, AudioError> {
+        let mut reader = HttpRangeReader::open(url)?;
+        let total_len = reader.total();
+        let info = read_dsf_info_from(&mut reader, total_len)?;
+        Self::from_info(Box::new(reader), info, start_ms, align)
+    }
+
+    fn from_info(
+        reader: Box<dyn ReadSeek>,
+        info: DsfInfo,
+        start_ms: u64,
+        align: usize,
+    ) -> Result<Self, AudioError> {
         let block_size = u64::from(info.block_size).max(1);
         let mut source = Self {
-            file: File::open(path).map_err(|error| {
-                AudioError::new(
-                    ErrorCode::PathUnreadable,
-                    format!("无法打开 DSF 文件：{error}"),
-                )
-            })?,
+            reader,
             info,
             block_index: 0,
             block_offset: 0,
@@ -262,7 +556,7 @@ impl DsfSource {
         self.block_offset = offset;
         let position = self.info.data_offset
             + self.block_index * block_size * u64::from(self.info.channels);
-        self.file
+        self.reader
             .seek(SeekFrom::Start(position))
             .map_err(|error| dsd_error("定位失败", error))?;
         Ok(())
@@ -297,7 +591,7 @@ impl DsfSource {
         let stride = if valid == block_size { block_size } else { valid };
         let want = channels * stride;
         self.group.resize(want, 0);
-        let filled = read_exact_or_eof(&mut self.file, &mut self.group)?;
+        let filled = read_exact_or_eof(&mut self.reader, &mut self.group)?;
         if filled < channels {
             return Ok(false);
         }
@@ -615,6 +909,93 @@ mod tests {
         assert_eq!(source.block_offset, 352);
         assert_eq!(source.block_index, 0);
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// 极简 Range HTTP 服务：模拟本机流代理，验证局域网 DSF 的随机读取。
+    fn spawn_range_server(payload: Vec<u8>) -> u16 {
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").expect("监听测试端口");
+        let port = listener.local_addr().expect("读取端口").port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let payload = payload.clone();
+                std::thread::spawn(move || {
+                    let mut request = Vec::new();
+                    let mut buffer = [0u8; 1024];
+                    while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                        match stream.read(&mut buffer) {
+                            Ok(0) | Err(_) => return,
+                            Ok(size) => request.extend_from_slice(&buffer[..size]),
+                        }
+                    }
+                    let text = String::from_utf8_lossy(&request).to_ascii_lowercase();
+                    let last = payload.len() as u64 - 1;
+                    let mut start = 0u64;
+                    let mut end = last;
+                    for line in text.split("\r\n") {
+                        let Some(rest) = line.strip_prefix("range: bytes=") else {
+                            continue;
+                        };
+                        let Some((value_start, value_end)) = rest.split_once('-') else {
+                            continue;
+                        };
+                        start = value_start.trim().parse().unwrap_or(0);
+                        end = value_end
+                            .trim()
+                            .parse::<u64>()
+                            .map(|value| value.min(last))
+                            .unwrap_or(last);
+                    }
+                    let end = end.min(last);
+                    if start > end {
+                        let _ = stream.write_all(b"HTTP/1.1 416 Range Not Satisfiable\r\n\r\n");
+                        return;
+                    }
+                    let body = &payload[start as usize..=end as usize];
+                    let header = format!(
+                        "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {start}-{end}/{}\r\nConnection: close\r\n\r\n",
+                        body.len(),
+                        payload.len()
+                    );
+                    let _ = stream.write_all(header.as_bytes());
+                    let _ = stream.write_all(body);
+                });
+            }
+        });
+        port
+    }
+
+    #[test]
+    fn reads_dsf_over_http_range() {
+        let path = temp_path("http.dsf");
+        // 2 声道、每声道 4 字节（32 bit），块大小 8：数据块短于整块。
+        let mut data = vec![0u8; 8];
+        data[0] = 0x01; // ch0 第 0 字节
+        data[4] = 0x02; // ch1 第 0 字节
+        write_dsf(&path, 2, 2_822_400, 1, 32, 8, &data);
+        let payload = std::fs::read(&path).expect("读取测试 DSF");
+        let _ = std::fs::remove_file(&path);
+
+        let port = spawn_range_server(payload);
+        let url = format!("http://127.0.0.1:{port}/token");
+        let mut source = DsfSource::open_url(&url, 0).expect("打开局域网 DSF");
+        let mut out = Vec::new();
+        let mut phase = false;
+        assert!(source
+            .next_packed(DsdTransport::Dop, 3, &mut phase, &mut out)
+            .expect("读取"));
+        assert_eq!(out.len(), 2 * 2 * 3);
+        assert_eq!(out[2], DOP_MARKER_A);
+        assert_eq!(out[4], 0x40); // ch1 0x02 LSB-first 翻转
+        // 跳回起点重新读取：应通过再次 Range 命中同一段数据。
+        source.seek_ms(0).expect("跳转");
+        out.clear();
+        phase = false;
+        assert!(source
+            .next_packed(DsdTransport::Dop, 3, &mut phase, &mut out)
+            .expect("重新读取"));
+        assert_eq!(out.len(), 2 * 2 * 3);
     }
 
     #[test]

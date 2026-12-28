@@ -445,7 +445,20 @@ fn worker(rx: mpsc::Receiver<DirectCommand>, shared: Arc<Shared>) {
                     .unwrap_or_else(|poisoned| poisoned.into_inner()) = String::new();
                 shared.cv.notify_all();
                 // Native 的 32-bit 槽必须 4 字节对齐，DoP 保持 2 字节（16-bit 负载）对齐。
-                let opened = if native {
+                // 局域网曲目只有本机 HTTP 代理地址：用 Range 随机读取，不先下载整首。
+                let url = path.to_string_lossy();
+                let remote = url.starts_with("http://");
+                let opened = if remote {
+                    if native {
+                        crate::dsd::DsfSource::open_url_aligned(
+                            &url,
+                            start_ms,
+                            sample_bytes as usize,
+                        )
+                    } else {
+                        crate::dsd::DsfSource::open_url(&url, start_ms)
+                    }
+                } else if native {
                     crate::dsd::DsfSource::open_aligned(
                         &path,
                         start_ms,
@@ -603,7 +616,7 @@ impl DirectHandle {
                 ack: ack_tx,
             })
             .map_err(|_| AudioError::new(ErrorCode::StreamOpenFailed, "直驱解码线程已退出"))?;
-        match ack_rx.recv_timeout(Duration::from_secs(3)) {
+        match ack_rx.recv_timeout(Duration::from_secs(8)) {
             Ok(result) => result,
             Err(_) => Err(AudioError::new(
                 ErrorCode::StreamOpenFailed,

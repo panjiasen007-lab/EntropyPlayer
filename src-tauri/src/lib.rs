@@ -290,8 +290,6 @@ fn sync_audio(engine: &mut Engine, audio: &AudioHandle, force_reload: bool) {
     let cue_start = track.cue_start_ms.unwrap_or(0);
     let target = cue_start + engine.position_ms;
     let path_string = path.to_string_lossy().to_string();
-    // 局域网媒体走 HTTP 流代理：USB 直驱需要真实文件路径，远程曲目一律走共享输出。
-    let remote_stream = path_string.starts_with("http://") || path_string.starts_with("https://");
     #[cfg(not(target_os = "android"))]
     let dsd_shared = engine.config.output_mode == OutputMode::Shared;
     #[cfg(not(target_os = "android"))]
@@ -310,7 +308,7 @@ fn sync_audio(engine: &mut Engine, audio: &AudioHandle, force_reload: bool) {
     #[cfg(target_os = "android")]
     let direct_key = format!("{}@{}", track.id, track.cue_start_ms.unwrap_or(0));
     #[cfg(target_os = "android")]
-    if !remote_stream && usb_direct::enabled() && usb_direct::preflight(&direct_key) {
+    if usb_direct::enabled() && usb_direct::preflight(&direct_key) {
         // 先彻底关闭共享流，避免系统混音与 USB 直驱同时占用同一 DAC。
         audio.close_stream();
         let is_dsd = track.format.is_dsd;
@@ -326,11 +324,13 @@ fn sync_audio(engine: &mut Engine, audio: &AudioHandle, force_reload: bool) {
         let dsd_bitrate = 44_100u32.saturating_mul(dsd_multiple);
         let dsd_mode = engine.config.dsd_mode;
         // DSF 才能直接读原始位流；DFF 暂由 FFmpeg 解码为 PCM。
-        let is_dsf = path
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .map(|ext| ext.eq_ignore_ascii_case("dsf"))
-            .unwrap_or(false);
+        // 局域网曲目没有文件名扩展名（代理地址），以探测到的容器判断。
+        let is_dsf = track.format.container.eq_ignore_ascii_case("dsf")
+            || path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .map(|ext| ext.eq_ignore_ascii_case("dsf"))
+                .unwrap_or(false);
         // Native DSD（UAC2 RAW_DATA）：XMOS 方案用 32-bit 槽，
         // 容器采样率 = DSD 位率 / 32（DSD64 → 88.2 kHz … DSD512 → 705.6 kHz）。
         let native_rate = dsd_bitrate / 32;
@@ -345,7 +345,8 @@ fn sync_audio(engine: &mut Engine, audio: &AudioHandle, force_reload: bool) {
         let pcm_rate = if is_dsd {
             dsd_pcm_rate_for(&track, engine.config.dsd_pcm_rate).unwrap_or(carrier_rate)
         } else {
-            track.format.sample_rate
+            // 局域网曲目探测失败时采样率可能为 0：直驱按 48 kHz 兜底，避免开流被拒。
+            track.format.sample_rate.max(48_000)
         };
         // MQA 曲目本身是 24 bit PCM：直驱不做任何 DSP / 重采样，DAC 才能识别并渲染 MQA。
         let direct_bits = if is_dsd {
