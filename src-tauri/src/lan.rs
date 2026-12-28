@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -58,6 +58,14 @@ enum SmbCmd {
         server: LanServer,
         path: String,
         reply: mpsc::Sender<Result<Vec<LanEntry>, String>>,
+    },
+    /// 列出某台 SMB 主机上的共享（无需先保存服务器，用于局域网发现）。
+    Shares {
+        host: String,
+        port: u16,
+        username: String,
+        password: String,
+        reply: mpsc::Sender<Result<Vec<(String, String)>, String>>,
     },
     Open {
         server: LanServer,
@@ -463,16 +471,57 @@ fn spawn_smb_worker() -> mpsc::Sender<SmbCmd> {
             let mut handles: u64 = 0;
             while let Ok(command) = rx.recv() {
                 match command {
+                    SmbCmd::Shares {
+                        host,
+                        port,
+                        username,
+                        password,
+                        reply,
+                    } => {
+                        let result = runtime.block_on(async {
+                            let address = format!("{host}:{port}");
+                            let mut client =
+                                connect_smb(&address, &username, &password).await?;
+                            let shares = client
+                                .list_shares()
+                                .await
+                                .map_err(|error| format!("读取共享列表失败：{error}"))?;
+                            Ok::<Vec<(String, String)>, String>(
+                                shares
+                                    .into_iter()
+                                    .filter(|share| !share.name.ends_with('$'))
+                                    .map(|share| (share.name, share.comment))
+                                    .collect(),
+                            )
+                        });
+                        let _ = reply.send(result);
+                    }
                     SmbCmd::List { server, path, reply } => {
                         let result = runtime.block_on(async {
                             ensure_smb_client(&mut clients, &server).await?;
                             let entry = clients.get_mut(&server.id).unwrap();
                             let relative = smb_relative(&server, &path);
-                            let entries = entry
-                                .0
-                                .list_directory(&mut entry.1, &relative)
-                                .await
-                                .map_err(|error| error.to_string())?;
+                            let first = entry.0.list_directory(&mut entry.1, &relative).await;
+                            // 共享根目录的空路径与 "." 并非所有服务器都接受：失败时互换重试。
+                            let listed = match first {
+                                Ok(entries) => Ok(entries),
+                                Err(error) => {
+                                    let alternate = if relative.is_empty() {
+                                        Some(".")
+                                    } else if relative == "." {
+                                        Some("")
+                                    } else {
+                                        None
+                                    };
+                                    match alternate {
+                                        Some(alternate) => {
+                                            entry.0.list_directory(&mut entry.1, alternate).await
+                                        }
+                                        None => Err(error),
+                                    }
+                                }
+                            };
+                            let entries = listed.map_err(|error| error.to_string())?;
                             Ok::<Vec<LanEntry>, String>(
                                 entries
                                     .into_iter()
@@ -566,24 +615,57 @@ async fn ensure_smb_client(
         return Err("SMB 服务器需要填写共享名（例如 Music）".into());
     }
     let address = format!("{}:{}", server.host, server.port);
-    let user = if server.username.is_empty() {
-        "guest"
-    } else {
-        server.username.as_str()
-    };
     let mut client = tokio::time::timeout(
         Duration::from_secs(10),
-        smb2::connect(&address, user, &server.password),
+        connect_smb(&address, &server.username, &server.password),
     )
     .await
-    .map_err(|_| "连接 SMB 服务器超时".to_string())?
-    .map_err(|error| format!("连接 SMB 服务器失败：{error}"))?;
+    .map_err(|_| "连接 SMB 服务器超时".to_string())??;
     let tree = client
         .connect_share(&share)
         .await
         .map_err(|error| format!("打开共享 {share} 失败：{error}"))?;
     clients.insert(server.id.clone(), (client, tree, share));
     Ok(())
+}
+
+/// 连接 SMB 会话。用户名为空表示「无需密码的共享」：
+/// 先按匿名空会话（smbclient -N）尝试，再退回命名 guest 账号，
+/// 因为 Windows / Samba 对这两种登录的放行策略并不一致。
+async fn connect_smb(address: &str, username: &str, password: &str) -> Result<smb2::SmbClient, String> {
+    let attempts: Vec<(&str, &str)> = if username.trim().is_empty() {
+        vec![("", ""), ("guest", ""), ("Guest", "")]
+    } else {
+        vec![(username, password)]
+    };
+    let mut last = String::from("连接 SMB 服务器失败");
+    for (user, pass) in attempts {
+        match smb2::connect(address, user, pass).await {
+            Ok(client) => return Ok(client),
+            Err(error) => last = format!("连接 SMB 服务器失败：{error}"),
+        }
+    }
+    Err(last)
+}
+
+/// 列出某台 SMB 主机上的共享（局域网发现用，无需预先保存服务器）。
+pub fn smb_shares(host: &str, port: u16, username: &str, password: &str) -> Result<Vec<(String, String)>, String> {
+    let Some(runtime) = runtime() else {
+        return Err("局域网模块未初始化".into());
+    };
+    let (tx, rx) = mpsc::channel();
+    runtime
+        .smb_tx
+        .send(SmbCmd::Shares {
+            host: host.to_string(),
+            port,
+            username: username.to_string(),
+            password: password.to_string(),
+            reply: tx,
+        })
+        .map_err(|_| "SMB 工作线程已退出".to_string())?;
+    rx.recv_timeout(Duration::from_secs(20))
+        .map_err(|_| "读取共享列表超时".to_string())?
 }
 
 fn split_share(path: &str) -> (String, String) {
@@ -606,8 +688,9 @@ fn smb_relative(server: &LanServer, path: &str) -> String {
         relative.push_str(path);
     }
     if relative.is_empty() {
-        // 根目录：部分服务器对空字符串返回错误，用 "." 更稳妥。
-        ".".to_string()
+        // 共享根目录：SMB2 的 CREATE 用空名称表示共享根；部分实现只认 "."，
+        // 由调用方在失败时互换重试。
+        String::new()
     } else {
         relative
     }
@@ -699,6 +782,138 @@ pub fn lan_ip() -> Option<String> {
     let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
     socket.connect("8.8.8.8:80").ok()?;
     socket.local_addr().ok().map(|addr| addr.ip().to_string())
+}
+
+/* ---------------- 局域网发现 ---------------- */
+
+/// 局域网扫描状态：逐台探测 445 端口，扫描过程中实时更新进度。
+#[derive(Default)]
+struct DiscoveryState {
+    running: bool,
+    scanned: u32,
+    total: u32,
+    subnet: String,
+    hosts: Vec<String>,
+    error: String,
+}
+
+static DISCOVERY: OnceLock<Arc<Mutex<DiscoveryState>>> = OnceLock::new();
+
+fn discovery() -> &'static Arc<Mutex<DiscoveryState>> {
+    DISCOVERY.get_or_init(|| Arc::new(Mutex::new(DiscoveryState::default())))
+}
+
+fn lock_discovery() -> std::sync::MutexGuard<'static, DiscoveryState> {
+    discovery()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// 开始扫描本机所在 /24 网段的 SMB 服务器；正在扫描时直接返回。
+///
+/// 扫描在后台线程进行，前端轮询 [`discover_status_json`] 拿进度与结果，
+/// 这样界面上能看到「正在扫描 x/y」的过程，而不是等待一个无反馈的请求。
+pub fn discover_start() -> Result<(), String> {
+    let running = lock_discovery().running;
+    if running {
+        return Ok(());
+    }
+    let Some(local) = lan_ip() else {
+        return Err("无法获取本机局域网地址，请先连接 Wi-Fi".into());
+    };
+    let octets: Vec<u32> = local
+        .split('.')
+        .filter_map(|part| part.parse().ok())
+        .collect();
+    if octets.len() != 4 {
+        return Err("本机局域网地址异常，无法扫描".into());
+    }
+    let (a, b, c) = (octets[0], octets[1], octets[2]);
+    let local_host = octets[3];
+    {
+        let mut state = lock_discovery();
+        state.running = true;
+        state.scanned = 0;
+        state.total = 254;
+        state.subnet = format!("{a}.{b}.{c}.0/24");
+        state.hosts.clear();
+        state.error.clear();
+    }
+    let state = discovery().clone();
+    std::thread::Builder::new()
+        .name("entropy-lan-discover".into())
+        .spawn(move || {
+            let next = Arc::new(AtomicU32::new(1));
+            let done = Arc::new(AtomicU32::new(0));
+            let found = Arc::new(Mutex::new(Vec::<u32>::new()));
+            let mut workers = Vec::with_capacity(48);
+            for _ in 0..48 {
+                let next = next.clone();
+                let done = done.clone();
+                let found = found.clone();
+                let state = state.clone();
+                workers.push(std::thread::spawn(move || loop {
+                    let host = next.fetch_add(1, Ordering::SeqCst);
+                    if host > 254 {
+                        break;
+                    }
+                    if host != local_host {
+                        if let Ok(addr) = format!("{a}.{b}.{c}.{host}:445").parse::<std::net::SocketAddr>() {
+                            // 445 能建立 TCP 连接即视为 SMB 服务器。
+                            if TcpStream::connect_timeout(&addr, Duration::from_millis(320)).is_ok() {
+                                found
+                                    .lock()
+                                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                    .push(host);
+                            }
+                        }
+                    }
+                    let scanned = done.fetch_add(1, Ordering::SeqCst) + 1;
+                    let mut guard = state
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    guard.scanned = scanned;
+                    let mut list = found
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .clone();
+                    list.sort_unstable();
+                    guard.hosts = list
+                        .into_iter()
+                        .map(|host| format!("{a}.{b}.{c}.{host}"))
+                        .collect();
+                }));
+            }
+            for worker in workers {
+                let _ = worker.join();
+            }
+            state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .running = false;
+        })
+        .map_err(|error| format!("扫描线程启动失败：{error}"))?;
+    Ok(())
+}
+
+/// 扫描状态 JSON：前端每 400ms 轮询一次用于展示进度。
+pub fn discover_status_json() -> String {
+    let state = lock_discovery();
+    let found = state
+        .hosts
+        .iter()
+        .map(|host| format!("{{\"host\":{},\"protocol\":\"smb\"}}", json(host)))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        "{{\"ok\":true,\"running\":{},\"scanned\":{},\"total\":{},\"subnet\":{},\"found\":[{}],\"error\":{}}}",
+        state.running,
+        state.scanned,
+        state.total,
+        json(&state.subnet),
+        found,
+        json(&state.error)
+    )
 }
 
 /// 把当前曲目路径转换成 DLNA 渲染器可访问的局域网 URL。

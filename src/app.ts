@@ -940,7 +940,7 @@ function navigate(next: RouteName, record: boolean): void {
   }
   route = next;
   if (next === 'media') {
-    // 从导航进入多媒体时总是回到服务器列表页。
+    // 从导航进入多媒体时总是回到服务器列表页（扫描状态保留，重新进入可复用结果）。
     mediaFormOpen = false;
     mediaEditingId = null;
     mediaError = '';
@@ -948,6 +948,14 @@ function navigate(next: RouteName, record: boolean): void {
     mediaEntries = [];
     mediaPath = '';
     mediaParent = null;
+    mediaSharesHost = null;
+    mediaShares = [];
+    mediaSharesError = '';
+    mediaSharesLoading = false;
+    if (!mediaScan.running && mediaScan.scanned > 0) {
+      // 上次扫描已完成：进入页面时重新扫一遍，服务器变动能被及时发现。
+      mediaScan = { running: false, scanned: 0, total: 0, subnet: mediaScan.subnet, found: [], error: '' };
+    }
   }
   // 离开曲库时清除搜索词，回来时恢复未搜索状态（输入框 DOM 一并清空）。
   if (next !== 'library' && engine.ui.libraryQuery) clearLibrarySearch();
@@ -1762,11 +1770,15 @@ function hydrateRoute(snapshot: Snapshot): void {
     mountMobilePlayLayout();
   }
   if (route === 'media') {
-    // 多媒体是一级页面：首次进入时填充内容并拉取服务器列表。
+    // 多媒体是一级页面：首次进入时填充内容并拉取服务器列表；
+    // 同时自动扫一遍局域网，让「搜索服务器」是一个看得见的过程。
     const host = document.querySelector<HTMLElement>('[data-media-page]');
     if (host && !host.childElementCount) {
       renderMediaCenter();
-      void refreshMediaServers();
+      void refreshMediaServers().then(() => {
+        if (mediaScan.running) void pollMediaDiscovery();
+        else if (!mediaActive && mediaScan.scanned === 0) void startMediaDiscovery();
+      });
     }
   }
   if (route === 'playlists') {
@@ -11751,6 +11763,23 @@ let mediaError = '';
 let mediaDlnaDevices: { name: string; controlUrl: string }[] = [];
 let mediaDlnaLoading = false;
 
+/** 局域网扫描状态（后端逐台探测 445 端口，前端轮询展示进度）。 */
+type MediaDiscovery = {
+  running: boolean;
+  scanned: number;
+  total: number;
+  subnet: string;
+  found: { host: string; protocol: string }[];
+  error: string;
+};
+let mediaScan: MediaDiscovery = { running: false, scanned: 0, total: 0, subnet: '', found: [], error: '' };
+let mediaScanPolling = false;
+/** 正在查看共享列表的主机；点击发现结果后展开该主机的共享。 */
+let mediaSharesHost: string | null = null;
+let mediaShares: { name: string; comment: string }[] = [];
+let mediaSharesLoading = false;
+let mediaSharesError = '';
+
 /** 多媒体页面的内容骨架：与播放 / 曲库 / 设置同一套页面外壳，不再是弹层。 */
 function mediaPageHTML(): string {
   const title = mediaFormOpen
@@ -11802,6 +11831,125 @@ async function refreshMediaServers(): Promise<void> {
   renderMediaCenter();
 }
 
+/** 开始扫描局域网：先点亮进度再发请求，点击后立即有反馈。 */
+async function startMediaDiscovery(): Promise<void> {
+  if (mediaScan.running) return;
+  mediaScan = { running: true, scanned: 0, total: 254, subnet: mediaScan.subnet, found: [], error: '' };
+  renderMediaCenter();
+  const started = await engine.lanDiscoverStart();
+  if (!started.ok) {
+    mediaScan.running = false;
+    mediaScan.error = started.message ?? '无法开始扫描';
+    renderMediaCenter();
+    toast(`多媒体 · ${mediaScan.error}`, 'error');
+    return;
+  }
+  void pollMediaDiscovery();
+}
+
+/** 轮询扫描进度：边扫边刷新「正在搜索 x/y」。 */
+async function pollMediaDiscovery(): Promise<void> {
+  if (mediaScanPolling) return;
+  mediaScanPolling = true;
+  try {
+    while (route === 'media') {
+      const status = await engine.lanDiscoverStatus();
+      mediaScan = status;
+      // 只在服务器列表页重绘，避免打断正在浏览的目录或表单输入。
+      if (!mediaActive && !mediaFormOpen) renderMediaCenter();
+      if (!status.running) break;
+      await new Promise((resolve) => window.setTimeout(resolve, 400));
+    }
+  } finally {
+    mediaScanPolling = false;
+  }
+}
+
+/** 局域网发现区块：扫描进度 + 已发现的 SMB 主机 + 展开的共享列表。 */
+function mediaDiscoveryHTML(): string {
+  const scan = mediaScan;
+  const percent = scan.total ? Math.min(100, Math.round((scan.scanned / scan.total) * 100)) : 0;
+  const status = scan.error
+    ? scan.error
+    : scan.running
+      ? `正在扫描 ${scan.subnet || '局域网'} · ${scan.scanned}/${scan.total}，已发现 ${scan.found.length} 台`
+      : scan.scanned
+        ? `扫描完成 · ${scan.subnet} · 发现 ${scan.found.length} 台 SMB 服务器`
+        : '点击「搜索服务器」扫描同一网段的 SMB 主机（端口 445）';
+  const saved = new Set(
+    mediaServers.filter((server) => server.protocol === 'smb').map((server) => server.host),
+  );
+  const rows = scan.found
+    .map((item) => {
+      const opened = mediaSharesHost === item.host;
+      const shares = opened ? mediaSharesHTML() : '';
+      return `<div class="ep-media-row is-audio" data-media-found="${esc(item.host)}">
+          <svg><use href="#i-media"></use></svg>
+          <div class="ep-media-row-main">
+            <b>${esc(item.host)}</b>
+            <span>${saved.has(item.host) ? 'SMB · 已添加' : 'SMB · 点击查看共享'}</span>
+          </div>
+          <span class="ep-media-icon">${opened ? '收起' : '共享'}</span>
+        </div>${shares}`;
+    })
+    .join('');
+  return `<div class="ep-media-section">
+    <div class="ep-media-section-head">
+      <b>局域网发现</b>
+      <button type="button" class="ep-media-crumb" data-media-rescan>${scan.running ? '正在搜索…' : '搜索服务器'}</button>
+    </div>
+    <div class="ep-media-section-note">${esc(status)}</div>
+    ${scan.running ? `<div class="ep-media-progress"><i style="width:${percent}%"></i></div>` : ''}
+    ${rows ? `<div class="ep-media-list">${rows}</div>` : ''}
+  </div>`;
+}
+
+/** 某台已发现主机的共享列表（匿名 / guest 读取）。 */
+function mediaSharesHTML(): string {
+  if (mediaSharesLoading) {
+    return '<div class="ep-media-shares"><div class="ep-media-section-note">正在读取共享…</div></div>';
+  }
+  if (mediaSharesError) {
+    return `<div class="ep-media-shares">
+      <div class="ep-media-section-note">${esc(mediaSharesError)}</div>
+      <div class="ep-media-section-note">无法枚举共享时，可点「添加服务器」手动填写共享名（例如 Music）。</div>
+    </div>`;
+  }
+  if (!mediaShares.length) {
+    return '<div class="ep-media-shares"><div class="ep-media-section-note">没有可浏览的共享</div></div>';
+  }
+  const rows = mediaShares
+    .map(
+      (share) => `<div class="ep-media-row" data-media-share="${esc(share.name)}" data-media-share-host="${esc(mediaSharesHost ?? '')}">
+        <svg><use href="#i-lib"></use></svg>
+        <div class="ep-media-row-main"><b>${esc(share.name)}</b><span>${esc(share.comment || 'SMB 共享 · 点击添加并浏览')}</span></div>
+      </div>`,
+    )
+    .join('');
+  return `<div class="ep-media-shares"><div class="ep-media-list">${rows}</div></div>`;
+}
+
+/** 从发现结果添加一台 SMB 服务器并直接打开。 */
+async function addMediaShare(host: string, share: string): Promise<void> {
+  const payload = {
+    name: `${host} · ${share}`,
+    protocol: 'smb',
+    host,
+    port: 445,
+    path: share,
+    username: '',
+    password: '',
+  };
+  const result = await engine.lanAddServer(payload);
+  if (!result.ok) {
+    toast(`多媒体 · ${result.message ?? '添加失败'}`, 'error');
+    return;
+  }
+  toast(`已添加共享 ${share}`, 'ok');
+  await refreshMediaServers();
+  if (result.id) await openMediaServer(result.id);
+}
+
 function mediaProtocolLabel(protocol: string): string {
   return protocol === 'smb' ? 'SMB' : protocol === 'webdavs' ? 'WebDAV · HTTPS' : 'WebDAV';
 }
@@ -11815,13 +11963,14 @@ function mediaEntrySize(size: number): string {
 
 function mediaServerListHTML(): string {
   const dlna = mediaDlnaHTML();
+  const discovery = mediaDiscoveryHTML();
   if (mediaLoading) return '<div class="ep-media-empty">正在读取服务器…</div>';
   if (!mediaServers.length) {
     return `<div class="ep-media-empty">
       <b>还没有局域网服务器</b>
       <span>支持 WebDAV / SMB（NAS、群晖、威联通、Windows 共享等）。添加后可直接浏览并按文件夹播放，功能与本地曲库一致。</span>
       <button type="button" class="ep-media-primary" data-media-add>添加服务器</button>
-    </div>${dlna}`;
+    </div>${discovery}${dlna}`;
   }
   const rows = mediaServers
     .map(
@@ -11840,7 +11989,7 @@ function mediaServerListHTML(): string {
     )
     .join('');
   return `<div class="ep-media-list">${rows}</div>
-    <div class="ep-media-foot"><button type="button" class="ep-media-primary" data-media-add>添加服务器</button></div>${dlna}`;
+    <div class="ep-media-foot"><button type="button" class="ep-media-primary" data-media-add>添加服务器</button></div>${discovery}${dlna}`;
 }
 
 /** DLNA 投送区块：把当前播放的歌曲推送到局域网渲染器。 */
@@ -12001,7 +12150,44 @@ function onMediaClick(event: MouseEvent): void {
   }
   if (target.closest('[data-media-refresh]')) {
     if (mediaActive) void loadMediaPath(mediaPath);
-    else void refreshMediaServers();
+    else {
+      void refreshMediaServers();
+      void startMediaDiscovery();
+    }
+    return;
+  }
+  if (target.closest('[data-media-rescan]')) {
+    void startMediaDiscovery();
+    return;
+  }
+  const found = target.closest<HTMLElement>('[data-media-found]');
+  if (found?.dataset.mediaFound) {
+    const host = found.dataset.mediaFound;
+    if (mediaSharesHost === host) {
+      mediaSharesHost = null;
+      mediaShares = [];
+      mediaSharesError = '';
+      mediaSharesLoading = false;
+      renderMediaCenter();
+      return;
+    }
+    mediaSharesHost = host;
+    mediaShares = [];
+    mediaSharesError = '';
+    mediaSharesLoading = true;
+    renderMediaCenter();
+    void engine.lanSmbShares(host, 445).then((result) => {
+      if (mediaSharesHost !== host) return;
+      mediaSharesLoading = false;
+      if (result.ok) mediaShares = result.shares ?? [];
+      else mediaSharesError = result.message ?? '无法读取共享列表';
+      renderMediaCenter();
+    });
+    return;
+  }
+  const share = target.closest<HTMLElement>('[data-media-share]');
+  if (share?.dataset.mediaShare && share.dataset.mediaShareHost) {
+    void addMediaShare(share.dataset.mediaShareHost, share.dataset.mediaShare);
     return;
   }
   if (target.closest('[data-media-add]')) {

@@ -2550,6 +2550,71 @@ export class PlayerEngine {
     }
   }
 
+  /** 开始扫描局域网 SMB 服务器（后台进行，进度通过 lanDiscoverStatus 轮询）。 */
+  async lanDiscoverStart(): Promise<{ ok: boolean; message?: string }> {
+    if (!this.backend) return { ok: false, message: '当前环境不支持局域网媒体' };
+    try {
+      const raw = await invokeIpc<string>('lan_discover_start');
+      const parsed = JSON.parse(raw) as { ok?: boolean; message?: string };
+      return { ok: parsed.ok === true, message: parsed.message };
+    } catch (error) {
+      return { ok: false, message: (error as Error).message };
+    }
+  }
+
+  /** 局域网扫描进度与已发现的主机。 */
+  async lanDiscoverStatus(): Promise<{
+    running: boolean;
+    scanned: number;
+    total: number;
+    subnet: string;
+    found: { host: string; protocol: string }[];
+    error: string;
+  }> {
+    const empty = { running: false, scanned: 0, total: 0, subnet: '', found: [] as { host: string; protocol: string }[], error: '' };
+    if (!this.backend) return empty;
+    try {
+      const raw = await invokeIpc<string>('lan_discover_status');
+      const parsed = JSON.parse(raw) as {
+        running?: boolean;
+        scanned?: number;
+        total?: number;
+        subnet?: string;
+        found?: { host: string; protocol: string }[];
+        error?: string;
+      };
+      return {
+        running: parsed.running === true,
+        scanned: Number(parsed.scanned) || 0,
+        total: Number(parsed.total) || 0,
+        subnet: parsed.subnet ?? '',
+        found: Array.isArray(parsed.found) ? parsed.found : [],
+        error: parsed.error ?? '',
+      };
+    } catch {
+      return empty;
+    }
+  }
+
+  /** 列出某台 SMB 主机上的共享（匿名 / guest，无需密码）。 */
+  async lanSmbShares(
+    host: string,
+    port = 445,
+  ): Promise<{ ok: boolean; shares?: { name: string; comment: string }[]; message?: string }> {
+    if (!this.backend) return { ok: false, message: '当前环境不支持局域网媒体' };
+    try {
+      const raw = await invokeIpc<string>('lan_smb_shares', { host, port });
+      const parsed = JSON.parse(raw) as {
+        ok?: boolean;
+        shares?: { name: string; comment: string }[];
+        message?: string;
+      };
+      return { ok: parsed.ok === true, shares: parsed.shares, message: parsed.message };
+    } catch (error) {
+      return { ok: false, message: (error as Error).message };
+    }
+  }
+
   /** 浏览服务器目录（路径相对服务器根）。 */
   async lanList(
     serverId: string,

@@ -1538,6 +1538,41 @@ fn lan_servers() -> String {
     lan::servers_json()
 }
 
+/// 开始扫描局域网 SMB 服务器（后台线程，前端轮询状态看进度）。
+#[tauri::command(async)]
+fn lan_discover_start() -> String {
+    match lan::discover_start() {
+        Ok(()) => "{\"ok\":true}".into(),
+        Err(message) => format!("{{\"ok\":false,\"message\":{}}}", entropy_ipc::json_string(&message)),
+    }
+}
+
+#[tauri::command]
+fn lan_discover_status() -> String {
+    lan::discover_status_json()
+}
+
+/// 列出某台 SMB 主机的共享（局域网发现后直接浏览，无需先保存服务器）。
+#[tauri::command(async)]
+fn lan_smb_shares(host: String, port: u16) -> String {
+    match lan::smb_shares(&host, port, "", "") {
+        Ok(shares) => {
+            let items: Vec<String> = shares
+                .iter()
+                .map(|(name, comment)| {
+                    format!(
+                        "{{\"name\":{},\"comment\":{}}}",
+                        entropy_ipc::json_string(name),
+                        entropy_ipc::json_string(comment)
+                    )
+                })
+                .collect();
+            format!("{{\"ok\":true,\"shares\":[{}]}}", items.join(","))
+        }
+        Err(message) => format!("{{\"ok\":false,\"message\":{}}}", entropy_ipc::json_string(&message)),
+    }
+}
+
 #[tauri::command(async)]
 fn lan_add_server(payload: String) -> String {
     match lan::add_server(&payload) {
@@ -4034,6 +4069,9 @@ pub fn run() {
             lan_remove_server,
             lan_list,
             lan_play,
+            lan_discover_start,
+            lan_discover_status,
+            lan_smb_shares,
             dlna_discover,
             dlna_cast
         ])

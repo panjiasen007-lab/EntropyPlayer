@@ -3480,6 +3480,29 @@ html[data-layout='desktop'] .ep-media-page {
   gap: 10px;
 }
 
+/* 局域网扫描进度：细线进度条 + 已发现主机下的共享缩进列表。 */
+.ep-media-progress {
+  height: 2px;
+  margin: 2px 2px 8px;
+  border-radius: 2px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.ep-media-progress i {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+  transition: width 0.25s linear;
+}
+
+.ep-media-shares {
+  margin: 0 0 4px 26px;
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+}
+
 .ep-media-title {
   flex: 1;
   min-width: 0;
