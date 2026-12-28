@@ -344,9 +344,11 @@ fn sync_audio(engine: &mut Engine, audio: &AudioHandle, force_reload: bool) {
         // DoP 载波必须严格按 DSD 倍数换算；走 PCM 解码时尊重用户挡位（自动 = 按倍数）。
         let pcm_rate = if is_dsd {
             dsd_pcm_rate_for(&track, engine.config.dsd_pcm_rate).unwrap_or(carrier_rate)
+        } else if track.format.sample_rate > 0 {
+            track.format.sample_rate
         } else {
             // 局域网曲目探测失败时采样率可能为 0：直驱按 48 kHz 兜底，避免开流被拒。
-            track.format.sample_rate.max(48_000)
+            48_000
         };
         // MQA 曲目本身是 24 bit PCM：直驱不做任何 DSP / 重采样，DAC 才能识别并渲染 MQA。
         let direct_bits = if is_dsd {
