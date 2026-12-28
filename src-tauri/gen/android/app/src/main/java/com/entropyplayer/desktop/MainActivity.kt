@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
@@ -26,6 +27,8 @@ import org.json.JSONObject
 class MainActivity : TauriActivity() {
   /** Android 13+ 预测性返回手势回调（侧滑 / 返回手势走这里，不再经过 onBackPressed）。 */
   private var backCallback: OnBackInvokedCallback? = null
+  /** 组播锁：DLNA / SSDP 需要持续接收组播通知，否则部分机型会过滤。 */
+  private var multicastLock: WifiManager.MulticastLock? = null
 
   override fun onCreate(savedInstanceState: Bundle?) {
     // 必须在 super.onCreate 之前恢复屏幕方向：TauriActivity 会在 super 里创建 WebView，
@@ -47,6 +50,8 @@ class MainActivity : TauriActivity() {
     }
     requestAllFilesAccessIfNeeded()
     requestNotificationPermissionIfNeeded()
+    requestLanPermissionsIfNeeded()
+    acquireMulticastLock()
     requestBatteryExemptionOnce()
   }
 
@@ -82,6 +87,8 @@ class MainActivity : TauriActivity() {
       }
       backCallback = null
     }
+    runCatching { multicastLock?.release() }
+    multicastLock = null
     super.onDestroy()
   }
 
@@ -167,6 +174,41 @@ class MainActivity : TauriActivity() {
       }
     }
     return null
+  }
+
+  /**
+   * 局域网扫描 / DLNA 发现需要的运行时权限：
+   * - Android 13+「附近的设备（Wi-Fi）」：扫描并发现局域网设备；
+   * - Android 16+「本地网络」：targetSdk 36/37 默认开启本地网络保护，
+   *   没有该授权时所有局域网 socket 都会被拦截（扫描 0 台、添加服务器超时）。
+   */
+  private fun requestLanPermissionsIfNeeded() {
+    val wanted = mutableListOf<String>()
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      val wifi = Manifest.permission.NEARBY_WIFI_DEVICES
+      if (checkSelfPermission(wifi) != PackageManager.PERMISSION_GRANTED) wanted += wifi
+    }
+    if (Build.VERSION.SDK_INT >= 36) {
+      val local = Manifest.permission.ACCESS_LOCAL_NETWORK
+      if (checkSelfPermission(local) != PackageManager.PERMISSION_GRANTED) wanted += local
+    }
+    if (wanted.isEmpty()) return
+    // 与「所有文件访问」对话框错开，避免同一帧弹两个系统窗口。
+    window.decorView.postDelayed({
+      if (isFinishing || isDestroyed) return@postDelayed
+      runCatching { requestPermissions(wanted.toTypedArray()) { } }
+    }, 1600)
+  }
+
+  /** 持有 Wi-Fi 组播锁：SSDP / DLNA 发现依赖组播，部分机型默认过滤。 */
+  private fun acquireMulticastLock() {
+    runCatching {
+      val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+      val lock = wifi.createMulticastLock("entropy-lan")
+      lock.setReferenceCounted(false)
+      lock.acquire()
+      multicastLock = lock
+    }
   }
 
   /**
