@@ -241,6 +241,8 @@ export class PlayerEngine {
     volumeDb: number;
   } | null = null;
   private externalTracks = new Map<string, Track>();
+  /** 远程队列元数据补全中的防抖标记。 */
+  private syncingTracks = false;
   private allTracksCache: Track[] | null = null;
   /** 队列快照缓存：大队列下避免每次 snapshot 重建数万对象。 */
   private queueItemsCache: { version: number; items: QueueItem[] } | null = null;
@@ -413,6 +415,15 @@ export class PlayerEngine {
         if (this.scanTask.status !== 'paused') this.scanTask.status = 'running';
         this.emit({ type: 'scan' });
       });
+      // 远程曲目探测完成后刷新队列元数据（时长 / 艺术家等）。
+      await listenIpc('tracks_updated', () => {
+        const placeholders = this.queue.filter((id) => {
+          if (TRACK_MAP.has(id)) return false;
+          const known = this.externalTracks.get(id);
+          return !!known && known.durationMs === 0;
+        });
+        if (placeholders.length) void this.syncExternalTracks(placeholders, true);
+      });
     } catch {
       /* 事件通道不可用时仍可依赖命令响应中的 snapshot */
     }
@@ -576,6 +587,12 @@ export class PlayerEngine {
     this.queueVersion = mapped.queueVersion;
     const index = mapped.item ? this.queue.indexOf(mapped.item.id) : -1;
     if (index >= 0) this.currentIndex = index;
+    // 远程队列在后端只保留 id：前端按需补齐标题 / 艺术家 / 时长，
+    // 否则播放列表里除当前曲目外都会显示「缺失文件」。
+    const unknown = this.queue.filter(
+      (id) => !TRACK_MAP.has(id) && !this.externalTracks.has(id),
+    );
+    if (unknown.length) void this.syncExternalTracks(unknown);
     // 随机播放时记录实际播放路径（含内核自动切歌），锁屏「上一曲」才能按历史回退。
     if (this.mode === 'shuffle' && previousId && mapped.item && mapped.item.id !== previousId) {
       if (this.shuffleHistory[this.shuffleHistory.length - 1] !== previousId) {
@@ -584,7 +601,37 @@ export class PlayerEngine {
     }
     this.emit({ type: 'snapshot' });
     // 播放态变化（含内核看门狗自动暂停）立即落盘；纯进度更新走节流写入。
-    if (!this.pendingSession) this.persistSession(mapped.state !== 'playing');
+    if (this.pendingSession) return;
+    this.persistSession(mapped.state !== 'playing');
+  }
+
+  /** 按 id 向后端批量补齐远程曲目元数据（队列里只有 id）。 */
+  private async syncExternalTracks(ids: string[], refreshPlaceholders = false): Promise<void> {
+    if (!this.backend || this.syncingTracks) return;
+    const missing = ids.filter((id) => {
+      if (TRACK_MAP.has(id)) return false;
+      const known = this.externalTracks.get(id);
+      if (!known) return true;
+      // 占位曲目（默认时长 0）在探测完成后用真实元数据覆盖。
+      return refreshPlaceholders && known.durationMs === 0;
+    });
+    if (!missing.length) return;
+    this.syncingTracks = true;
+    try {
+      const raw = await invokeIpc<string>('tracks_meta', { trackIds: missing.slice(0, 800) });
+      const parsed = JSON.parse(raw) as { ok?: boolean; tracks?: RawTrack[] };
+      if (parsed.ok !== true) return;
+      for (const rawTrack of parsed.tracks ?? []) {
+        const track = mapTrack(rawTrack);
+        if (!TRACK_MAP.has(track.id)) this.externalTracks.set(track.id, track);
+      }
+      this.invalidateTracks();
+      this.emit({ type: 'snapshot' });
+    } catch {
+      /* 取不到元数据时保留占位，播放不受影响 */
+    } finally {
+      this.syncingTracks = false;
+    }
   }
 
   /* ---------------- 真实曲库（扫描 / 导入） ---------------- */
@@ -2644,15 +2691,84 @@ export class PlayerEngine {
     if (!this.backend) return false;
     try {
       const raw = await invokeIpc<string>('lan_play', { serverId, paths, start });
-      const parsed = JSON.parse(raw) as { ok?: boolean; message?: string };
+      const parsed = JSON.parse(raw) as { ok?: boolean; message?: string; snapshot?: RawSnapshot };
       if (parsed.ok !== true) {
         this.emit({ type: 'toast', message: parsed.message ?? '远程播放失败', tone: 'error' });
         return false;
       }
+      // 远程起播的返回值里带着完整快照：必须应用到前端引擎，
+      // 否则播放页会一直显示「未在播放」，播放队列也不会出现这些远程曲目。
+      if (parsed.snapshot) this.applyBackend(parsed.snapshot);
       return true;
     } catch (error) {
       this.emit({ type: 'toast', message: `远程播放失败 · ${(error as Error).message}`, tone: 'error' });
       return false;
+    }
+  }
+
+  /** 快速添加：识别主机可用的 SMB 共享 / WebDAV 根，免填端口与路径。 */
+  async lanProbe(
+    address: string,
+    username = '',
+    password = '',
+  ): Promise<{
+    ok: boolean;
+    message?: string;
+    candidates?: { protocol: string; host: string; port: number; path: string; shares: string[]; note: string }[];
+  }> {
+    if (!this.backend) return { ok: false, message: '当前环境不支持局域网媒体' };
+    try {
+      const raw = await invokeIpc<string>('lan_probe', {
+        payload: JSON.stringify({ address, username, password }),
+      });
+      const parsed = JSON.parse(raw) as {
+        ok?: boolean;
+        message?: string;
+        candidates?: { protocol: string; host: string; port: number; path: string; shares: string[]; note: string }[];
+      };
+      return { ok: parsed.ok === true, message: parsed.message, candidates: parsed.candidates };
+    } catch (error) {
+      return { ok: false, message: (error as Error).message };
+    }
+  }
+
+  /** 递归收集远程目录下的音频文件（播放全部 / 加入队列）。 */
+  async lanCollect(serverId: string, path: string): Promise<{ ok: boolean; paths?: string[]; message?: string }> {
+    if (!this.backend) return { ok: false, message: '当前环境不支持局域网媒体' };
+    try {
+      const raw = await invokeIpc<string>('lan_collect', { serverId, path });
+      const parsed = JSON.parse(raw) as { ok?: boolean; paths?: string[]; message?: string };
+      return { ok: parsed.ok === true, paths: parsed.paths, message: parsed.message };
+    } catch (error) {
+      return { ok: false, message: (error as Error).message };
+    }
+  }
+
+  /** 把远程曲目加入当前播放队列。 */
+  async lanEnqueue(serverId: string, paths: string[]): Promise<{ ok: boolean; added?: number; message?: string }> {
+    if (!this.backend) return { ok: false, message: '当前环境不支持局域网媒体' };
+    try {
+      const raw = await invokeIpc<string>('lan_enqueue', { serverId, paths });
+      const parsed = JSON.parse(raw) as { ok?: boolean; added?: number; message?: string };
+      return { ok: parsed.ok === true, added: parsed.added, message: parsed.message };
+    } catch (error) {
+      return { ok: false, message: (error as Error).message };
+    }
+  }
+
+  /** 手动添加 DLNA 设备：输入 IP 或设备描述地址。 */
+  async dlnaProbe(target: string): Promise<{ ok: boolean; devices?: { name: string; controlUrl: string }[]; message?: string }> {
+    if (!this.backend) return { ok: false, message: '当前环境不支持 DLNA' };
+    try {
+      const raw = await invokeIpc<string>('dlna_probe', { target });
+      const parsed = JSON.parse(raw) as {
+        ok?: boolean;
+        devices?: { name: string; controlUrl: string }[];
+        message?: string;
+      };
+      return { ok: parsed.ok === true, devices: parsed.devices, message: parsed.message };
+    } catch (error) {
+      return { ok: false, message: (error as Error).message };
     }
   }
 

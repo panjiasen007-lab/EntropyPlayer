@@ -3665,10 +3665,18 @@ html[data-layout='desktop'] .ep-media-page {
 .ep-media-crumbs {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 4px 2px 10px;
   font-size: calc(9px * var(--ep-font-scale, 1));
   color: var(--t3);
+}
+
+/* 快速添加：地址 + 账号，扫描结果直接列在表单下方。 */
+.ep-media-quick {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .ep-media-crumbs > span {

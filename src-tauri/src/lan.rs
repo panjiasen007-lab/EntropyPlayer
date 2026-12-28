@@ -676,6 +676,204 @@ fn split_share(path: &str) -> (String, String) {
     (share, root)
 }
 
+/* ---------------- 快速添加：协议识别与目录收集 ---------------- */
+
+/// 快速添加的探测结果。
+#[derive(Clone, Debug, Serialize)]
+pub struct ProbeCandidate {
+    /// `smb` / `webdav`
+    pub protocol: String,
+    pub host: String,
+    pub port: u16,
+    pub path: String,
+    pub shares: Vec<String>,
+    pub note: String,
+}
+
+/// 音频扩展名（与前端白名单保持一致）。
+fn is_audio_name(name: &str) -> bool {
+    let ext = name.rsplit('.').next().unwrap_or_default().to_lowercase();
+    matches!(
+        ext.as_str(),
+        "flac" | "wav" | "aiff" | "aif" | "ape" | "wv" | "dsf" | "dff" | "dxd"
+            | "mp3" | "m4a" | "aac" | "ogg" | "opus" | "wma" | "tta" | "mpc"
+    )
+}
+
+fn tcp_open(host: &str, port: u16, timeout_ms: u64) -> bool {
+    let Ok(addr) = format!("{host}:{port}").parse::<std::net::SocketAddr>() else {
+        return false;
+    };
+    TcpStream::connect_timeout(&addr, Duration::from_millis(timeout_ms)).is_ok()
+}
+
+/// 解析用户输入：支持 IP / 主机名 / `smb://host/share` / `http(s)://host:port/path`。
+fn parse_probe_input(input: &str) -> (String, String, String, u16) {
+    let trimmed = input.trim();
+    let mut scheme = String::new();
+    let mut rest = trimmed;
+    for prefix in ["smb://", "http://", "https://"] {
+        if trimmed.to_lowercase().starts_with(prefix) {
+            scheme = prefix.trim_end_matches("://").to_string();
+            rest = &trimmed[prefix.len()..];
+            break;
+        }
+    }
+    let (authority, path) = match rest.find('/') {
+        Some(index) => (&rest[..index], rest[index + 1..].to_string()),
+        None => (rest, String::new()),
+    };
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, port)) if port.chars().all(|ch| ch.is_ascii_digit()) && !port.is_empty() => {
+            (host.to_string(), port.parse::<u16>().unwrap_or(0))
+        }
+        _ => (authority.to_string(), 0),
+    };
+    (scheme, host, path.trim_matches('/').to_string(), port)
+}
+
+/// 快速添加：识别主机上可用的协议（SMB 共享 / WebDAV 根），无需手填端口与路径。
+pub fn probe(input: &str, username: &str, password: &str) -> Result<Vec<ProbeCandidate>, String> {
+    let (scheme, host, path, port) = parse_probe_input(input);
+    if host.is_empty() {
+        return Err("请填写服务器地址".into());
+    }
+    let mut candidates = Vec::new();
+    let wants_smb = scheme != "http" && scheme != "https";
+    let wants_http = scheme != "smb";
+    if wants_smb {
+        let smb_port = if port != 0 { port } else { 445 };
+        if tcp_open(&host, smb_port, 800) {
+            let shares = smb_shares(&host, smb_port, username, password)
+                .map(|list| list.into_iter().map(|(name, _)| name).collect::<Vec<_>>())
+                .unwrap_or_default();
+            let note = if shares.is_empty() {
+                "无法列出共享，请尝试填写共享名或账号密码".to_string()
+            } else {
+                String::new()
+            };
+            candidates.push(ProbeCandidate {
+                protocol: "smb".into(),
+                host: host.clone(),
+                port: smb_port,
+                path: if path.is_empty() { String::new() } else { path.clone() },
+                shares,
+                note,
+            });
+        }
+    }
+    if wants_http {
+        // WebDAV：先试输入里的端口 / 80 / 5005，用 PROPFIND 判定是否真的是 WebDAV。
+        let ports: Vec<u16> = if port != 0 {
+            vec![port]
+        } else {
+            vec![80, 5005, 8080]
+        };
+        for candidate_port in ports {
+            if candidate_port == 443 {
+                continue;
+            }
+            let base = if path.is_empty() {
+                String::new()
+            } else {
+                format!("/{path}")
+            };
+            if webdav_alive(&host, candidate_port, &base, username, password) {
+                candidates.push(ProbeCandidate {
+                    protocol: "webdav".into(),
+                    host: host.clone(),
+                    port: candidate_port,
+                    path: path.clone(),
+                    shares: Vec::new(),
+                    note: String::new(),
+                });
+                break;
+            }
+        }
+    }
+    Ok(candidates)
+}
+
+/// 用 Depth:0 的 PROPFIND 判断目标是否是 WebDAV 端点。
+fn webdav_alive(host: &str, port: u16, path: &str, username: &str, password: &str) -> bool {
+    let url = format!("http://{host}:{port}{path}/");
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_millis(900))
+        .timeout(Duration::from_secs(3))
+        .build();
+    let mut request = agent
+        .request("PROPFIND", &url)
+        .set("Depth", "0")
+        .set("Content-Type", "application/xml; charset=utf-8");
+    if !username.is_empty() || !password.is_empty() {
+        let raw = format!("{username}:{password}");
+        request = request.set(
+            "Authorization",
+            &format!(
+                "Basic {}",
+                base64::engine::general_purpose::STANDARD.encode(raw.as_bytes())
+            ),
+        );
+    }
+    let body = r#"<?xml version="1.0" encoding="utf-8"?>
+<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>"#;
+    match request.send_string(body) {
+        Ok(response) => {
+            let status = response.status();
+            if status == 207 {
+                return true;
+            }
+            if status == 200 {
+                let text = response.into_string().unwrap_or_default();
+                return text.to_lowercase().contains("multistatus");
+            }
+            false
+        }
+        Err(ureq::Error::Status(status, response)) => {
+            if status == 207 {
+                return true;
+            }
+            if status == 200 {
+                let text = response.into_string().unwrap_or_default();
+                return text.to_lowercase().contains("multistatus");
+            }
+            false
+        }
+        Err(_) => false,
+    }
+}
+
+/// 递归收集目录下的音频文件（供「播放全部 / 加入队列」使用）。
+pub fn collect_audio(server_id: &str, path: &str) -> Result<Vec<String>, String> {
+    let server = find_server(server_id)?;
+    let mut out: Vec<String> = Vec::new();
+    let mut stack: Vec<(String, usize)> = vec![(path.trim_matches('/').to_string(), 0)];
+    let mut visited = 0usize;
+    while let Some((dir, depth)) = stack.pop() {
+        if visited > 500 || out.len() >= 3000 {
+            break;
+        }
+        visited += 1;
+        let Ok(entries) = list_entries(&server, &dir) else {
+            continue;
+        };
+        for entry in entries {
+            if entry.is_dir {
+                if depth < 8 {
+                    stack.push((entry.path, depth + 1));
+                }
+            } else if is_audio_name(&entry.name) {
+                out.push(entry.path);
+                if out.len() >= 3000 {
+                    break;
+                }
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
 /// 浏览器路径 → SMB 共享内的相对路径。
 fn smb_relative(server: &LanServer, path: &str) -> String {
     let (_, root) = split_share(&server.path);

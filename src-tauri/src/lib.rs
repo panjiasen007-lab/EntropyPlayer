@@ -1573,6 +1573,124 @@ fn lan_smb_shares(host: String, port: u16) -> String {
     }
 }
 
+/// 快速添加：识别主机可用的协议与共享，免去手填端口 / 路径。
+#[tauri::command(async)]
+fn lan_probe(payload: String) -> String {
+    #[derive(serde::Deserialize)]
+    struct ProbePayload {
+        address: String,
+        #[serde(default)]
+        username: String,
+        #[serde(default)]
+        password: String,
+    }
+    let Ok(payload) = serde_json::from_str::<ProbePayload>(&payload) else {
+        return lan_error("参数格式错误");
+    };
+    match lan::probe(&payload.address, &payload.username, &payload.password) {
+        Ok(candidates) => {
+            let items: Vec<String> = candidates
+                .iter()
+                .map(|item| {
+                    let shares: Vec<String> = item
+                        .shares
+                        .iter()
+                        .map(|name| entropy_ipc::json_string(name))
+                        .collect();
+                    format!(
+                        "{{\"protocol\":{},\"host\":{},\"port\":{},\"path\":{},\"shares\":[{}],\"note\":{}}}",
+                        entropy_ipc::json_string(&item.protocol),
+                        entropy_ipc::json_string(&item.host),
+                        item.port,
+                        entropy_ipc::json_string(&item.path),
+                        shares.join(","),
+                        entropy_ipc::json_string(&item.note)
+                    )
+                })
+                .collect();
+            format!("{{\"ok\":true,\"candidates\":[{}]}}", items.join(","))
+        }
+        Err(message) => lan_error(&message),
+    }
+}
+
+/// 递归收集目录下的音频文件（播放全部 / 加入队列）。
+#[tauri::command(async)]
+fn lan_collect(server_id: String, path: String) -> String {
+    match lan::collect_audio(&server_id, &path) {
+        Ok(paths) => {
+            let items: Vec<String> = paths
+                .iter()
+                .map(|item| entropy_ipc::json_string(item))
+                .collect();
+            format!("{{\"ok\":true,\"paths\":[{}]}}", items.join(","))
+        }
+        Err(message) => lan_error(&message),
+    }
+}
+
+/// 把远程曲目加入当前播放队列（曲库「入队」的远程版本）。
+#[tauri::command(async)]
+fn lan_enqueue(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    server_id: String,
+    paths: Vec<String>,
+) -> String {
+    if paths.is_empty() {
+        return lan_error("没有可加入队列的歌曲");
+    }
+    let mut ids = Vec::with_capacity(paths.len());
+    let mut pairs: Vec<(String, String)> = Vec::with_capacity(paths.len());
+    let mut engine = state.engine();
+    for remote_path in &paths {
+        let Ok(url) = lan::prepare_stream(&server_id, remote_path) else {
+            return lan_error("无法准备远程流");
+        };
+        let id = lan_track_id(&server_id, remote_path);
+        engine.insert_external_track(lan_default_track(&id, &server_id, remote_path, &url));
+        ids.push(id.clone());
+        pairs.push((id, url));
+    }
+    let before_len = engine.snapshot().queue.len();
+    let snapshot = engine.append_to_queue(&ids);
+    drop(engine);
+    let _ = app.emit("snapshot", snapshot.to_json());
+    let added = snapshot.queue.len().saturating_sub(before_len);
+    // 后台补探测：让播放列表里的远程曲目显示真实标题 / 时长 / 规格。
+    if !pairs.is_empty() {
+        let handle = app.clone();
+        std::thread::spawn(move || {
+            let mut probed = 0usize;
+            for (id, url) in pairs {
+                let Ok(info) = probe(&url) else { continue };
+                let state = handle.state::<AppState>();
+                let mut engine = state.engine();
+                engine.insert_external_track(info.to_track(&id, &url));
+                drop(engine);
+                probed += 1;
+                if probed % 4 == 0 {
+                    let _ = handle.emit("tracks_updated", "{}");
+                }
+            }
+            let _ = handle.emit("tracks_updated", "{}");
+        });
+    }
+    format!("{{\"ok\":true,\"added\":{}}}", ids.len())
+}
+
+/// 按 id 批量取曲目元数据（远程队列补全标题 / 艺术家 / 时长）。
+#[tauri::command]
+fn tracks_meta(state: State<'_, AppState>, track_ids: Vec<String>) -> String {
+    let engine = state.engine();
+    let tracks: Vec<String> = track_ids
+        .iter()
+        .filter_map(|id| engine.track_by_id(id))
+        .map(|track| track.to_json_lite())
+        .collect();
+    format!("{{\"ok\":true,\"tracks\":[{}]}}", tracks.join(","))
+}
+
 #[tauri::command(async)]
 fn lan_add_server(payload: String) -> String {
     match lan::add_server(&payload) {
@@ -1673,6 +1791,9 @@ fn lan_play(
         }
     }
     drop(engine);
+    // 远程起播没有走本地 play 命令，这里主动推一帧完整快照，
+    // 让播放页、队列与锁屏立即拿到远程曲目（否则会停留在「未在播放」）。
+    let _ = app.emit("snapshot", state.engine().snapshot().to_json());
     // 后台补齐其余曲目的真实规格：自动切歌时按正确采样率开流。
     if paths.len() > 1 {
         let handle = app.clone();
@@ -1684,6 +1805,7 @@ fn lan_play(
             // 按顺序探测能最大化「切歌时规格已就绪」的概率。
             let total = list.len();
             let order = (1..total).map(|offset| (start + offset) % total);
+            let mut probed = 0usize;
             for index in order {
                 if index == start {
                     continue;
@@ -1703,7 +1825,14 @@ fn lan_play(
                         sync_audio(&mut engine, &audio, true);
                     }
                 }
+                drop(engine);
+                // 每探测 4 首通知一次前端刷新队列元数据，避免 42 次 IPC。
+                probed += 1;
+                if probed % 4 == 0 {
+                    let _ = handle.emit("tracks_updated", "{}");
+                }
             }
+            let _ = handle.emit("tracks_updated", "{}");
         });
     }
     response
@@ -1729,9 +1858,32 @@ fn dlna_discover() -> String {
     format!("{{\"ok\":true,\"devices\":[{}]}}", items.join(","))
 }
 
+/// 手动添加 DLNA 设备：输入 IP 或设备描述地址，返回可用的渲染器。
+#[tauri::command(async)]
+fn dlna_probe(target: String) -> String {
+    let devices = dlna::probe(&target);
+    let items: Vec<String> = devices
+        .iter()
+        .map(|device| {
+            format!(
+                "{{\"name\":{},\"controlUrl\":{},\"location\":{}}}",
+                entropy_ipc::json_string(&device.name),
+                entropy_ipc::json_string(&device.control_url),
+                entropy_ipc::json_string(&device.location)
+            )
+        })
+        .collect();
+    format!("{{\"ok\":true,\"devices\":[{}]}}", items.join(","))
+}
+
 /// 把当前曲目推送到指定 DLNA 渲染器并开始播放。
 #[tauri::command(async)]
-fn dlna_cast(state: State<'_, AppState>, control_url: String, title: String) -> String {
+fn dlna_cast(
+    state: State<'_, AppState>,
+    control_url: String,
+    title: String,
+    mime: Option<String>,
+) -> String {
     let (path, fallback_title) = {
         let engine = state.engine();
         match engine.current_track() {
@@ -1748,7 +1900,11 @@ fn dlna_cast(state: State<'_, AppState>, control_url: String, title: String) -> 
     } else {
         title
     };
-    if let Err(message) = dlna::cast(&control_url, &url, &name) {
+    let mime = mime
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "audio/mpeg".into());
+    if let Err(message) = dlna::cast(&control_url, &url, &name, &mime) {
         return lan_error(&message);
     }
     // 推送成功后暂停本地输出：避免本机与渲染器同时出声。
@@ -4066,6 +4222,10 @@ pub fn run() {
             storage_volumes,
             lan_servers,
             lan_add_server,
+            lan_probe,
+            lan_collect,
+            lan_enqueue,
+            tracks_meta,
             lan_remove_server,
             lan_list,
             lan_play,
@@ -4073,6 +4233,7 @@ pub fn run() {
             lan_discover_status,
             lan_smb_shares,
             dlna_discover,
+            dlna_probe,
             dlna_cast
         ])
         .on_window_event(|window, event| {

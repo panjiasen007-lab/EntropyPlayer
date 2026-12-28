@@ -952,6 +952,11 @@ function navigate(next: RouteName, record: boolean): void {
     mediaShares = [];
     mediaSharesError = '';
     mediaSharesLoading = false;
+    mediaFormAdvanced = false;
+    mediaProbeError = '';
+    mediaProbeCandidates = [];
+    mediaProbeLoading = false;
+    mediaDlnaSearched = false;
     if (!mediaScan.running && mediaScan.scanned > 0) {
       // 上次扫描已完成：进入页面时重新扫一遍，服务器变动能被及时发现。
       mediaScan = { running: false, scanned: 0, total: 0, subnet: mediaScan.subnet, found: [], error: '' };
@@ -11762,6 +11767,22 @@ let mediaEditingId: string | null = null;
 let mediaError = '';
 let mediaDlnaDevices: { name: string; controlUrl: string }[] = [];
 let mediaDlnaLoading = false;
+let mediaDlnaSearched = false;
+/** 快速添加状态：地址 / 账号缓存、探测结果与错误。 */
+let mediaFormAdvanced = false;
+let mediaProbeLoading = false;
+let mediaProbeError = '';
+let mediaQuickAddress = '';
+let mediaQuickUser = '';
+let mediaProbeCredentials = { username: '', password: '' };
+let mediaProbeCandidates: {
+  protocol: string;
+  host: string;
+  port: number;
+  path: string;
+  shares: string[];
+  note: string;
+}[] = [];
 
 /** 局域网扫描状态（后端逐台探测 445 端口，前端轮询展示进度）。 */
 type MediaDiscovery = {
@@ -11931,6 +11952,13 @@ function mediaSharesHTML(): string {
 
 /** 从发现结果添加一台 SMB 服务器并直接打开。 */
 async function addMediaShare(host: string, share: string): Promise<void> {
+  const existing = mediaServers.find(
+    (server) => server.protocol === 'smb' && server.host === host && server.port === 445 && server.path === share,
+  );
+  if (existing) {
+    await openMediaServer(existing.id);
+    return;
+  }
   const payload = {
     name: `${host} · ${share}`,
     protocol: 'smb',
@@ -11950,8 +11978,89 @@ async function addMediaShare(host: string, share: string): Promise<void> {
   if (result.id) await openMediaServer(result.id);
 }
 
+/** 快速添加：选中扫描结果后保存并直接打开。 */
+async function addProbedServer(
+  protocol: string,
+  host: string,
+  port: number,
+  path: string,
+): Promise<void> {
+  const existing = mediaServers.find(
+    (server) =>
+      server.protocol === protocol &&
+      server.host === host &&
+      server.port === port &&
+      server.path === path,
+  );
+  if (existing) {
+    mediaFormOpen = false;
+    mediaEditingId = null;
+    mediaFormAdvanced = false;
+    mediaProbeCandidates = [];
+    await openMediaServer(existing.id);
+    return;
+  }
+  const credentials = mediaProbeCredentials;
+  const label = path ? `${host} · ${path.split('/')[0]}` : host;
+  const result = await engine.lanAddServer({
+    name: label,
+    protocol,
+    host,
+    port,
+    path,
+    username: credentials.username,
+    password: credentials.password,
+  });
+  if (!result.ok) {
+    toast(`多媒体 · ${result.message ?? '添加失败'}`, 'error');
+    return;
+  }
+  toast(`已添加 ${path || host}`, 'ok');
+  mediaFormOpen = false;
+  mediaEditingId = null;
+  mediaFormAdvanced = false;
+  mediaProbeCandidates = [];
+  mediaProbeError = '';
+  await refreshMediaServers();
+  if (result.id) await openMediaServer(result.id);
+}
+
 function mediaProtocolLabel(protocol: string): string {
   return protocol === 'smb' ? 'SMB' : protocol === 'webdavs' ? 'WebDAV · HTTPS' : 'WebDAV';
+}
+
+/** 按曲目容器推断 DLNA 投送的 MIME 类型。 */
+function mediaMimeFor(track: Track | null): string {
+  const container = (track?.format?.container ?? '').toUpperCase();
+  switch (container) {
+    case 'FLAC':
+      return 'audio/flac';
+    case 'WAV':
+    case 'DXD':
+      return 'audio/wav';
+    case 'AIFF':
+    case 'AIF':
+      return 'audio/aiff';
+    case 'APE':
+      return 'audio/x-ape';
+    case 'WV':
+    case 'WAVPACK':
+      return 'audio/x-wavpack';
+    case 'DSF':
+    case 'DFF':
+      return 'audio/x-dsf';
+    case 'M4A':
+    case 'AAC':
+      return 'audio/mp4';
+    case 'OGG':
+      return 'audio/ogg';
+    case 'OPUS':
+      return 'audio/opus';
+    case 'WMA':
+      return 'audio/x-ms-wma';
+    default:
+      return 'audio/mpeg';
+  }
 }
 
 function mediaEntrySize(size: number): string {
@@ -12002,17 +12111,103 @@ function mediaDlnaHTML(): string {
       </div>`,
     )
     .join('');
+  const empty = !devices
+    ? mediaDlnaDevices.length
+      ? ''
+      : mediaDlnaSearched
+        ? '<div class="ep-media-section-note">未发现 DLNA 渲染器：确认设备已开启 DLNA / UPnP 渲染器、与手机在同一网段，也可以点「手动添加」输入设备 IP。</div>'
+        : '<div class="ep-media-section-note">点击「搜索设备」发现同一局域网内的 DLNA 渲染器。</div>'
+    : '';
   return `<div class="ep-media-section">
     <div class="ep-media-section-head">
       <b>DLNA 推送</b>
       <button type="button" class="ep-media-crumb" data-media-dlna>${mediaDlnaLoading ? '正在搜索…' : '搜索设备'}</button>
     </div>
     <div class="ep-media-section-note">把当前正在播放的歌曲推送到电视 / 音箱 / 功放。推送后本机自动暂停。</div>
-    ${devices ? `<div class="ep-media-list">${devices}</div>` : mediaDlnaDevices.length ? '' : '<div class="ep-media-section-note">点击「搜索设备」发现同一局域网内的 DLNA 渲染器。</div>'}
+    ${devices ? `<div class="ep-media-list">${devices}</div>` : empty}
+    <div class="ep-media-foot">
+      <button type="button" class="ep-media-ghost" data-dlna-manual>手动添加 DLNA 设备</button>
+    </div>
+  </div>`;
+}
+
+/** 快速添加：只需地址（账号可选），自动识别 SMB 共享 / WebDAV。 */
+function mediaQuickFormHTML(): string {
+  const candidates = mediaProbeCandidates.map(mediaCandidateHTML).join('');
+  return `<div class="ep-media-quick">
+    <form class="ep-media-form" data-media-form data-media-quick>
+      <label>地址
+        <input name="address" required placeholder="192.168.1.20 / smb://192.168.1.20/Music / http://nas:5005/dav" value="${esc(mediaQuickAddress)}" />
+      </label>
+      <label>用户名（可选）
+        <input name="username" autocomplete="username" placeholder="无密码共享留空" value="${esc(mediaQuickUser)}" />
+      </label>
+      <label>密码（可选）
+        <input name="password" type="password" autocomplete="current-password" />
+      </label>
+      ${mediaProbeError ? `<div class="ep-media-error">${esc(mediaProbeError)}</div>` : ''}
+      <div class="ep-media-form-actions">
+        <button type="button" class="ep-media-ghost" data-media-advanced>手动配置</button>
+        <button type="submit" class="ep-media-primary">${mediaProbeLoading ? '正在扫描…' : '连接并扫描'}</button>
+      </div>
+    </form>
+    ${mediaProbeLoading ? '<div class="ep-media-section-note">正在识别协议、端口与共享…</div>' : ''}
+    ${candidates}
+  </div>`;
+}
+
+/** 快速添加的扫描结果：SMB 共享列表 / WebDAV 根目录。 */
+function mediaCandidateHTML(candidate: {
+  protocol: string;
+  host: string;
+  port: number;
+  path: string;
+  shares: string[];
+  note: string;
+}): string {
+  const host = candidate.host;
+  const port = String(candidate.port);
+  const label = candidate.protocol === 'smb' ? 'SMB' : 'WebDAV';
+  if (candidate.protocol === 'webdav') {
+    return `<div class="ep-media-section">
+      <div class="ep-media-section-head"><b>${label} · ${esc(host)}:${port}</b></div>
+      <div class="ep-media-list"><div class="ep-media-row is-audio" data-media-pick="webdav" data-media-pick-host="${esc(host)}" data-media-pick-port="${port}" data-media-pick-path="${esc(candidate.path)}">
+        <svg><use href="#i-media"></use></svg>
+        <div class="ep-media-row-main"><b>${esc(host)}${candidate.path ? ` / ${esc(candidate.path)}` : ''}</b><span>点击添加并浏览</span></div>
+      </div></div>
+    </div>`;
+  }
+  if (candidate.shares.length) {
+    const rows = candidate.shares
+      .map(
+        (share) => `<div class="ep-media-row is-audio" data-media-pick="smb" data-media-pick-host="${esc(host)}" data-media-pick-port="${port}" data-media-pick-path="${esc(share)}">
+          <svg><use href="#i-lib"></use></svg>
+          <div class="ep-media-row-main"><b>${esc(share)}</b><span>共享 · 点击添加并浏览</span></div>
+        </div>`,
+      )
+      .join('');
+    return `<div class="ep-media-section">
+      <div class="ep-media-section-head"><b>SMB · ${esc(host)}:${port}</b></div>
+      <div class="ep-media-list">${rows}</div>
+    </div>`;
+  }
+  if (candidate.path) {
+    return `<div class="ep-media-section">
+      <div class="ep-media-section-head"><b>SMB · ${esc(host)}:${port}</b></div>
+      <div class="ep-media-list"><div class="ep-media-row is-audio" data-media-pick="smb" data-media-pick-host="${esc(host)}" data-media-pick-port="${port}" data-media-pick-path="${esc(candidate.path)}">
+        <svg><use href="#i-lib"></use></svg>
+        <div class="ep-media-row-main"><b>${esc(candidate.path)}</b><span>共享 · 点击添加并浏览</span></div>
+      </div></div>
+    </div>`;
+  }
+  return `<div class="ep-media-section">
+    <div class="ep-media-section-head"><b>SMB · ${esc(host)}:${port}</b></div>
+    <div class="ep-media-section-note">${esc(candidate.note || '已连接 SMB，但无法列出共享；请用「手动配置」填写共享名。')}</div>
   </div>`;
 }
 
 function mediaFormHTML(): string {
+  if (!mediaEditingId && !mediaFormAdvanced) return mediaQuickFormHTML();
   const editing = mediaEditingId
     ? mediaServers.find((server) => server.id === mediaEditingId)
     : undefined;
@@ -12044,6 +12239,7 @@ function mediaFormHTML(): string {
     </label>
     ${mediaError ? `<div class="ep-media-error">${esc(mediaError)}</div>` : ''}
     <div class="ep-media-form-actions">
+      ${editing ? '' : '<button type="button" class="ep-media-ghost" data-media-quick-toggle>返回快速添加</button>'}
       <button type="button" class="ep-media-ghost" data-media-cancel>取消</button>
       <button type="submit" class="ep-media-primary">保存并连接</button>
     </div>
@@ -12052,21 +12248,27 @@ function mediaFormHTML(): string {
 
 function mediaBrowserHTML(): string {
   if (mediaLoading) return '<div class="ep-media-empty">正在读取目录…</div>';
-  const audioEntries = mediaEntries.filter((entry) => !entry.isDir && isMediaAudio(entry.name));
   const breadcrumb = `/${mediaPath ? esc(mediaPath) : ''}`;
   const rows = mediaEntries
     .map((entry) => {
       const audio = !entry.isDir && isMediaAudio(entry.name);
+      const action = entry.isDir
+        ? `<span class="ep-media-icon" data-media-enqueue-dir="${esc(entry.path)}" title="整个文件夹加入队列">入队</span>`
+        : audio
+          ? `<span class="ep-media-icon" data-media-enqueue-file="${esc(entry.path)}" title="加入队列">＋</span>`
+          : '';
       return `<div class="ep-media-row${audio ? ' is-audio' : ''}" data-media-entry="${esc(entry.path)}" data-media-dir="${entry.isDir ? '1' : '0'}">
         <svg><use href="#${entry.isDir ? 'i-lib' : 'i-play'}"></use></svg>
         <div class="ep-media-row-main"><b>${esc(entry.name)}</b><span>${entry.isDir ? '文件夹' : mediaEntrySize(entry.size) || '音频'}</span></div>
+        ${action}
       </div>`;
     })
     .join('');
   return `<div class="ep-media-crumbs">
       ${mediaParent !== null ? '<button type="button" class="ep-media-crumb" data-media-up>上一级</button>' : ''}
       <span>${breadcrumb}</span>
-      ${audioEntries.length ? `<button type="button" class="ep-media-playall" data-media-playall>播放全部 · ${audioEntries.length}</button>` : ''}
+      <button type="button" class="ep-media-playall" data-media-playall>播放全部</button>
+      <button type="button" class="ep-media-playall" data-media-enqueue-all>加入队列</button>
     </div>
     <div class="ep-media-list">${rows || '<div class="ep-media-empty">此目录为空</div>'}</div>`;
 }
@@ -12121,14 +12323,51 @@ function playMediaEntry(path: string): void {
 }
 
 function playAllMedia(): void {
-  if (!mediaActive) return;
-  const audioPaths = mediaEntries
-    .filter((entry) => !entry.isDir && isMediaAudio(entry.name))
-    .map((entry) => entry.path);
-  if (!audioPaths.length) return;
-  void engine.lanPlay(mediaActive.id, audioPaths, 0).then((ok) => {
-    if (ok) toast(`正在播放全部 · ${audioPaths.length} 首`, 'ok');
-  });
+  void (async () => {
+    if (!mediaActive) return;
+    toast('正在整理文件夹（含子文件夹）…', 'info');
+    const result = await engine.lanCollect(mediaActive.id, mediaPath);
+    const paths = result.paths ?? [];
+    if (!result.ok || !paths.length) {
+      toast(result.message ?? '此目录没有可播放的歌曲', 'error');
+      return;
+    }
+    const ok = await engine.lanPlay(mediaActive.id, paths, 0);
+    if (ok) toast(`正在播放全部 · ${paths.length} 首（含子文件夹）`, 'ok');
+  })();
+}
+
+/** 远程「加入队列」：支持单曲 / 整个文件夹（递归）。 */
+function enqueueMedia(paths: string[], label: string): void {
+  void (async () => {
+    if (!mediaActive || !paths.length) return;
+    const result = await engine.lanEnqueue(mediaActive.id, paths);
+    if (!result.ok) {
+      toast(result.message ?? '加入队列失败', 'error');
+      return;
+    }
+    const added = result.added ?? 0;
+    if (added === 0) {
+      toast('队列中已包含这些曲目', 'info');
+      return;
+    }
+    toast(`已加入队列 ${added} 首${label ? ` · ${label}` : ''}`, 'ok');
+  })();
+}
+
+/** 整目录（含子文件夹）加入队列。 */
+function enqueueMediaFolder(path: string): void {
+  void (async () => {
+    if (!mediaActive) return;
+    toast('正在整理文件夹…', 'info');
+    const result = await engine.lanCollect(mediaActive.id, path);
+    const paths = result.paths ?? [];
+    if (!result.ok || !paths.length) {
+      toast(result.message ?? '此文件夹没有可加入的歌曲', 'error');
+      return;
+    }
+    enqueueMedia(paths, path.split('/').pop() ?? '');
+  })();
 }
 
 function onMediaClick(event: MouseEvent): void {
@@ -12190,10 +12429,49 @@ function onMediaClick(event: MouseEvent): void {
     void addMediaShare(share.dataset.mediaShareHost, share.dataset.mediaShare);
     return;
   }
+  const pick = target.closest<HTMLElement>('[data-media-pick]');
+  if (pick?.dataset.mediaPick && pick.dataset.mediaPickHost) {
+    void addProbedServer(
+      pick.dataset.mediaPick,
+      pick.dataset.mediaPickHost,
+      Number(pick.dataset.mediaPickPort || 0),
+      pick.dataset.mediaPickPath || '',
+    );
+    return;
+  }
+  if (target.closest('[data-media-advanced]')) {
+    mediaFormAdvanced = true;
+    mediaError = '';
+    renderMediaCenter();
+    return;
+  }
+  if (target.closest('[data-media-quick-toggle]')) {
+    mediaFormAdvanced = false;
+    mediaError = '';
+    renderMediaCenter();
+    return;
+  }
+  if (target.closest('[data-media-enqueue-all]')) {
+    enqueueMediaFolder(mediaPath);
+    return;
+  }
+  const enqueueDir = target.closest<HTMLElement>('[data-media-enqueue-dir]');
+  if (enqueueDir?.dataset.mediaEnqueueDir !== undefined) {
+    enqueueMediaFolder(enqueueDir.dataset.mediaEnqueueDir);
+    return;
+  }
+  const enqueueFile = target.closest<HTMLElement>('[data-media-enqueue-file]');
+  if (enqueueFile?.dataset.mediaEnqueueFile) {
+    enqueueMedia([enqueueFile.dataset.mediaEnqueueFile], enqueueFile.dataset.mediaEnqueueFile.split('/').pop() ?? '');
+    return;
+  }
   if (target.closest('[data-media-add]')) {
     mediaFormOpen = true;
     mediaEditingId = null;
+    mediaFormAdvanced = false;
     mediaError = '';
+    mediaProbeError = '';
+    mediaProbeCandidates = [];
     renderMediaCenter();
     return;
   }
@@ -12220,11 +12498,15 @@ function onMediaClick(event: MouseEvent): void {
     mediaFormOpen = false;
     mediaEditingId = null;
     mediaError = '';
+    mediaProbeError = '';
+    mediaProbeCandidates = [];
+    mediaFormAdvanced = false;
     renderMediaCenter();
     return;
   }
   if (target.closest('[data-media-dlna]')) {
     mediaDlnaLoading = true;
+    mediaDlnaSearched = true;
     renderMediaCenter();
     void invokeIpc<string>('dlna_discover')
       .then((raw) => {
@@ -12246,6 +12528,27 @@ function onMediaClick(event: MouseEvent): void {
       });
     return;
   }
+  if (target.closest('[data-dlna-manual]')) {
+    const address = window.prompt('输入 DLNA 设备 IP 或设备描述地址', '');
+    if (!address) return;
+    toast('正在连接 DLNA 设备…', 'info');
+    void engine.dlnaProbe(address).then((result) => {
+      const devices = result.devices ?? [];
+      if (!devices.length) {
+        toast('该地址没有提供 DLNA 渲染器（未找到 AVTransport 服务）', 'error');
+        return;
+      }
+      for (const device of devices) {
+        if (!mediaDlnaDevices.some((item) => item.controlUrl === device.controlUrl)) {
+          mediaDlnaDevices.push(device);
+        }
+      }
+      mediaDlnaSearched = true;
+      renderMediaCenter();
+      toast(`已添加 ${devices.length} 台 DLNA 设备`, 'ok');
+    });
+    return;
+  }
   const castDevice = target.closest<HTMLElement>('[data-dlna-cast]');
   if (castDevice?.dataset.dlnaCast) {
     const snapshot = engine.snapshot();
@@ -12255,7 +12558,11 @@ function onMediaClick(event: MouseEvent): void {
     }
     const controlUrl = castDevice.dataset.dlnaCast;
     toast('正在推送到 DLNA 设备…', 'info');
-    void invokeIpc<string>('dlna_cast', { controlUrl, title: snapshot.item.title })
+    void invokeIpc<string>('dlna_cast', {
+      controlUrl,
+      title: snapshot.item.title,
+      mime: mediaMimeFor(snapshot.item),
+    })
       .then((raw) => {
         const parsed = JSON.parse(raw) as { ok?: boolean; message?: string };
         toast(parsed.ok ? '已推送到 DLNA 设备 · 本机已暂停' : parsed.message ?? '推送失败', parsed.ok ? 'ok' : 'error');
@@ -12284,6 +12591,32 @@ function onMediaClick(event: MouseEvent): void {
 }
 
 async function submitMediaForm(form: HTMLFormElement): Promise<void> {
+  if (form.matches('[data-media-quick]')) {
+    const data = new FormData(form);
+    const address = String(data.get('address') ?? '').trim();
+    if (!address) return;
+    const username = String(data.get('username') ?? '');
+    const password = String(data.get('password') ?? '');
+    mediaQuickAddress = address;
+    mediaQuickUser = username;
+    mediaProbeCredentials = { username, password };
+    mediaProbeLoading = true;
+    mediaProbeError = '';
+    mediaProbeCandidates = [];
+    renderMediaCenter();
+    const probed = await engine.lanProbe(address, username, password);
+    mediaProbeLoading = false;
+    if (!probed.ok) {
+      mediaProbeError = probed.message ?? '检测失败';
+    } else {
+      mediaProbeCandidates = probed.candidates ?? [];
+      if (!mediaProbeCandidates.length) {
+        mediaProbeError = '没有识别到 SMB 共享或 WebDAV 服务，请检查地址，或用「手动配置」指定端口 / 路径';
+      }
+    }
+    renderMediaCenter();
+    return;
+  }
   const data = new FormData(form);
   const payload = {
     id: mediaEditingId ?? undefined,
@@ -12307,6 +12640,7 @@ async function submitMediaForm(form: HTMLFormElement): Promise<void> {
   }
   mediaFormOpen = false;
   mediaEditingId = null;
+  mediaFormAdvanced = false;
   toast('服务器已保存', 'ok');
   await refreshMediaServers();
   if (result.id) await openMediaServer(result.id);
