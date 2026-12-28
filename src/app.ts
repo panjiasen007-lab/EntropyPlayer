@@ -864,6 +864,8 @@ function backOneLevel(): boolean {
     renderMobilePlaylists();
     return true;
   }
+  // 多媒体内部逐层返回：添加 / 编辑表单 → 目录上一级 → 服务器列表 → 离开页面。
+  if (route === 'media' && mediaBackOneLevel()) return true;
   // 曲库内部逐层出栈：搜索 → 多选 → 分组 → 列表视图 → 曲库首页。
   if (route === 'library') {
     if (engine.ui.libraryQuery.trim()) {
@@ -958,10 +960,7 @@ function navigate(next: RouteName, record: boolean): void {
     mediaProbeDiag = [];
     mediaProbeLoading = false;
     mediaDlnaSearched = false;
-    if (!mediaScan.running && mediaScan.scanned > 0) {
-      // 上次扫描已完成：进入页面时重新扫一遍，服务器变动能被及时发现。
-      mediaScan = { ...mediaScan, running: false, scanned: 0, total: 0, found: [], error: '' };
-    }
+    // 扫描结果保留：再次进入多媒体直接复用上次结果，只有点「搜索服务器 / 刷新」才重新扫描。
   }
   // 离开曲库时清除搜索词，回来时恢复未搜索状态（输入框 DOM 一并清空）。
   if (next !== 'library' && engine.ui.libraryQuery) clearLibrarySearch();
@@ -11843,6 +11842,33 @@ function renderMediaCenter(): void {
   host.innerHTML = mediaPageHTML();
 }
 
+/**
+ * 多媒体页面内返回一级（工具栏「返回」与手机滑动返回共用）。
+ * 顺序：添加 / 编辑表单 → 当前目录的上一级 → 服务器列表。
+ * 返回 false 表示已在服务器列表，交给外壳退出页面。
+ */
+function mediaBackOneLevel(): boolean {
+  if (mediaFormOpen) {
+    mediaFormOpen = false;
+    mediaEditingId = null;
+    mediaError = '';
+    renderMediaCenter();
+    return true;
+  }
+  if (!mediaActive) return false;
+  if (mediaPath && mediaParent !== null) {
+    void loadMediaPath(mediaParent);
+    return true;
+  }
+  mediaActive = null;
+  mediaEntries = [];
+  mediaPath = '';
+  mediaParent = null;
+  mediaError = '';
+  renderMediaCenter();
+  return true;
+}
+
 async function refreshMediaServers(): Promise<void> {
   mediaLoading = true;
   renderMediaCenter();
@@ -12408,17 +12434,7 @@ function onMediaClick(event: MouseEvent): void {
   const target = event.target as HTMLElement;
   if (!target.closest('.ep-media-page')) return;
   if (target.closest('[data-media-back]')) {
-    if (mediaFormOpen) {
-      mediaFormOpen = false;
-      mediaEditingId = null;
-      mediaError = '';
-      renderMediaCenter();
-    } else if (mediaActive) {
-      mediaActive = null;
-      mediaEntries = [];
-      mediaPath = '';
-      renderMediaCenter();
-    }
+    mediaBackOneLevel();
     return;
   }
   if (target.closest('[data-media-refresh]')) {
