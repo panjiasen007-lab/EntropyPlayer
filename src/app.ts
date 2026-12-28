@@ -11921,6 +11921,9 @@ function mediaDiscoveryHTML(): string {
     </div>
     <div class="ep-media-section-note">${esc(status)}</div>
     ${scan.running ? `<div class="ep-media-progress"><i style="width:${percent}%"></i></div>` : ''}
+    ${!scan.running && scan.scanned && !scan.found.length
+      ? '<div class="ep-media-section-note">未发现 SMB 服务器：请确认手机与服务器连在同一个 Wi-Fi、路由器未开启 AP 隔离；也可以直接点「添加服务器」输入 IP。</div>'
+      : ''}
     ${rows ? `<div class="ep-media-list">${rows}</div>` : ''}
   </div>`;
 }

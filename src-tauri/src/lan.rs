@@ -982,6 +982,82 @@ pub fn lan_ip() -> Option<String> {
     socket.local_addr().ok().map(|addr| addr.ip().to_string())
 }
 
+/// 本机所有直连网段的 /24 前缀（用于局域网扫描）。
+///
+/// Android 上 `/proc/net/fib_trie` 是 root-only，但 `/proc/net/route` 可读：
+/// 直接取「网关为 0」的直连路由，就能拿到 Wi-Fi / 蜂窝 / VPN 的全部网段，
+/// 不再依赖默认路由（默认路由可能走蜂窝，导致扫不到 Wi-Fi 里的 NAS）。
+pub fn local_prefixes() -> Vec<(u8, u8, u8)> {
+    let mut prefixes: Vec<(u8, u8, u8)> = Vec::new();
+    if let Ok(text) = std::fs::read_to_string("/proc/net/route") {
+        for line in text.lines().skip(1) {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            if fields.len() < 8 {
+                continue;
+            }
+            let iface = fields[0];
+            if iface == "lo" {
+                continue;
+            }
+            let gateway = u32::from_str_radix(fields[2], 16).unwrap_or(1);
+            if gateway != 0 {
+                continue; // 只保留直连路由
+            }
+            let Some(destination) = parse_route_hex(fields[1]) else {
+                continue;
+            };
+            let Some(mask) = parse_route_hex(fields[7]) else {
+                continue;
+            };
+            if u32::from(mask) == 0 || destination.is_loopback() || destination.is_link_local() {
+                continue;
+            }
+            // 统一收敛到 /24：家用局域网 /24 占绝大多数，超网也按 /24 扫。
+            let base = u32::from(destination) & u32::from(mask) & 0xFFFF_FF00;
+            let ip = std::net::Ipv4Addr::from(base);
+            let octets = ip.octets();
+            let key = (octets[0], octets[1], octets[2]);
+            if !prefixes.contains(&key) {
+                prefixes.push(key);
+            }
+        }
+    }
+    // 其它平台没有 /proc/net/route：退回默认路由地址的 /24。
+    if prefixes.is_empty() {
+        if let Some(local) = lan_ip() {
+            let octets: Vec<u8> = local
+                .split('.')
+                .filter_map(|part| part.parse().ok())
+                .collect();
+            if octets.len() == 4 {
+                prefixes.push((octets[0], octets[1], octets[2]));
+            }
+        }
+    }
+    // 192.168 优先，其次是 10. / 172.16-31，最后是其它网段（蜂窝等）。
+    prefixes.sort_by_key(|(a, b, _)| {
+        let rank = if *a == 192 && *b == 168 {
+            0
+        } else if *a == 10 {
+            1
+        } else if *a == 172 && (16..=31).contains(b) {
+            2
+        } else {
+            3
+        };
+        (rank, *a, *b)
+    });
+    prefixes.dedup();
+    prefixes.truncate(3);
+    prefixes
+}
+
+/// `/proc/net/route` 的地址字段是小端十六进制（如 `0002000A` = 10.0.2.0）。
+fn parse_route_hex(value: &str) -> Option<std::net::Ipv4Addr> {
+    let raw = u32::from_str_radix(value, 16).ok()?;
+    Some(std::net::Ipv4Addr::from(raw.swap_bytes()))
+}
+
 /* ---------------- 局域网发现 ---------------- */
 
 /// 局域网扫描状态：逐台探测 445 端口，扫描过程中实时更新进度。
@@ -1016,24 +1092,23 @@ pub fn discover_start() -> Result<(), String> {
     if running {
         return Ok(());
     }
-    let Some(local) = lan_ip() else {
+    // 枚举所有直连网段：Wi-Fi、VPN、蜂窝会同时存在，逐一扫描才能命中 NAS 所在网段。
+    let subnets = local_prefixes();
+    if subnets.is_empty() {
         return Err("无法获取本机局域网地址，请先连接 Wi-Fi".into());
-    };
-    let octets: Vec<u32> = local
-        .split('.')
-        .filter_map(|part| part.parse().ok())
-        .collect();
-    if octets.len() != 4 {
-        return Err("本机局域网地址异常，无法扫描".into());
     }
-    let (a, b, c) = (octets[0], octets[1], octets[2]);
-    let local_host = octets[3];
+    let subnet_label = subnets
+        .iter()
+        .map(|(a, b, c)| format!("{a}.{b}.{c}.0/24"))
+        .collect::<Vec<_>>()
+        .join(" + ");
+    let total = 254 * subnets.len() as u32;
     {
         let mut state = lock_discovery();
         state.running = true;
         state.scanned = 0;
-        state.total = 254;
-        state.subnet = format!("{a}.{b}.{c}.0/24");
+        state.total = total;
+        state.subnet = subnet_label;
         state.hosts.clear();
         state.error.clear();
     }
@@ -1041,29 +1116,45 @@ pub fn discover_start() -> Result<(), String> {
     std::thread::Builder::new()
         .name("entropy-lan-discover".into())
         .spawn(move || {
-            let next = Arc::new(AtomicU32::new(1));
+            let mut jobs: Vec<(u8, u8, u8, u8)> = Vec::with_capacity(total as usize);
+            for (a, b, c) in &subnets {
+                for host in 1..=254u8 {
+                    if *a == 127 || (*a == 169 && *b == 254) {
+                        continue;
+                    }
+                    jobs.push((*a, *b, *c, host));
+                }
+            }
+            let total = jobs.len() as u32;
+            {
+                let mut guard = state
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                guard.total = total;
+            }
+            let next = Arc::new(AtomicU32::new(0));
             let done = Arc::new(AtomicU32::new(0));
-            let found = Arc::new(Mutex::new(Vec::<u32>::new()));
+            let found = Arc::new(Mutex::new(Vec::<String>::new()));
             let mut workers = Vec::with_capacity(48);
             for _ in 0..48 {
                 let next = next.clone();
                 let done = done.clone();
                 let found = found.clone();
                 let state = state.clone();
+                let jobs = jobs.clone();
                 workers.push(std::thread::spawn(move || loop {
-                    let host = next.fetch_add(1, Ordering::SeqCst);
-                    if host > 254 {
+                    let index = next.fetch_add(1, Ordering::SeqCst) as usize;
+                    if index >= jobs.len() {
                         break;
                     }
-                    if host != local_host {
-                        if let Ok(addr) = format!("{a}.{b}.{c}.{host}:445").parse::<std::net::SocketAddr>() {
-                            // 445 能建立 TCP 连接即视为 SMB 服务器。
-                            if TcpStream::connect_timeout(&addr, Duration::from_millis(320)).is_ok() {
-                                found
-                                    .lock()
-                                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                                    .push(host);
-                            }
+                    let (a, b, c, host) = jobs[index];
+                    if let Ok(addr) = format!("{a}.{b}.{c}.{host}:445").parse::<std::net::SocketAddr>() {
+                        // 445 能建立 TCP 连接即视为 SMB 服务器。
+                        if TcpStream::connect_timeout(&addr, Duration::from_millis(320)).is_ok() {
+                            found
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                .push(format!("{a}.{b}.{c}.{host}"));
                         }
                     }
                     let scanned = done.fetch_add(1, Ordering::SeqCst) + 1;
@@ -1075,11 +1166,8 @@ pub fn discover_start() -> Result<(), String> {
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner())
                         .clone();
-                    list.sort_unstable();
-                    guard.hosts = list
-                        .into_iter()
-                        .map(|host| format!("{a}.{b}.{c}.{host}"))
-                        .collect();
+                    list.sort();
+                    guard.hosts = list;
                 }));
             }
             for worker in workers {

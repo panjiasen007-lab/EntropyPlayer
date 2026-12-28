@@ -28,38 +28,53 @@ ST: {st}\r\n\r\n"
     )
 }
 
-/// 一次扫描的目标：组播地址 + 网段广播 + 255.255.255.255。
-/// 部分路由器 / AP 会过滤组播，广播往往还能到达，双管齐下提高发现率。
-fn search_targets() -> Vec<SocketAddr> {
-    let mut targets = vec![
-        "239.255.255.250:1900".parse().unwrap(),
-        "255.255.255.255:1900".parse().unwrap(),
-    ];
-    if let Some(local) = crate::lan::lan_ip() {
-        let octets: Vec<u32> = local
-            .split('.')
-            .filter_map(|part| part.parse().ok())
-            .collect();
-        if octets.len() == 4 {
-            let broadcast = format!("{}.{}.{}.255:1900", octets[0], octets[1], octets[2]);
-            if let Ok(addr) = broadcast.parse() {
-                targets.push(addr);
-            }
-        }
-    }
-    targets.dedup();
-    targets
+/// 该网段内除本机外的全部 1900 端口（单播 M-SEARCH 兜底）。
+/// 组播被路由器 / 手机省电策略过滤时，逐个单播仍然可以发现设备。
+fn unicast_hosts(prefix: (u8, u8, u8), own: Option<(u8, u8, u8, u8)>) -> Vec<SocketAddr> {
+    let (a, b, c) = prefix;
+    (1..=254u8)
+        .filter(|host| own != Some((a, b, c, *host)))
+        .filter_map(|host| format!("{a}.{b}.{c}.{host}:1900").parse().ok())
+        .collect()
 }
 
 /// 发现局域网内的 DLNA 渲染器（电视 / 音箱 / 功放）。
+///
+/// 从路由表拿到全部直连网段后，每个网段都发组播 / 广播 / 单播扫段：
+/// 手机默认路由是蜂窝（或 VPN）时，组播可能走错网卡，单播扫段仍能命中 Wi-Fi 设备。
 pub fn discover(timeout_ms: u64) -> Vec<Renderer> {
-    let Ok(socket) = UdpSocket::bind("0.0.0.0:0") else {
+    let prefixes = crate::lan::local_prefixes();
+    let own = crate::lan::lan_ip().and_then(|ip| {
+        let octets: Vec<u8> = ip.split('.').filter_map(|part| part.parse().ok()).collect();
+        if octets.len() == 4 {
+            Some((octets[0], octets[1], octets[2], octets[3]))
+        } else {
+            None
+        }
+    });
+    let bind = own
+        .map(|(a, b, c, d)| format!("{a}.{b}.{c}.{d}:0"))
+        .unwrap_or_else(|| "0.0.0.0:0".to_string());
+    let Ok(socket) = UdpSocket::bind(&bind) else {
         return Vec::new();
     };
     let _ = socket.set_read_timeout(Some(Duration::from_millis(250)));
     let _ = socket.set_multicast_ttl_v4(2);
-    let targets = search_targets();
-    let locations = exchange(&socket, &targets, timeout_ms);
+    let mut targets = vec![
+        "239.255.255.250:1900".parse().unwrap(),
+        "255.255.255.255:1900".parse().unwrap(),
+    ];
+    let mut hosts: Vec<SocketAddr> = Vec::new();
+    for prefix in &prefixes {
+        targets.push(
+            format!("{}.{}.{}.255:1900", prefix.0, prefix.1, prefix.2)
+                .parse()
+                .unwrap(),
+        );
+        hosts.extend(unicast_hosts(*prefix, own));
+    }
+    targets.dedup();
+    let locations = exchange(&socket, &targets, &hosts, timeout_ms);
     describe_all(locations)
 }
 
@@ -82,16 +97,32 @@ pub fn probe(target: &str) -> Vec<Renderer> {
     let Ok(addr) = address.parse::<SocketAddr>() else {
         return Vec::new();
     };
-    let Ok(socket) = UdpSocket::bind("0.0.0.0:0") else {
+    let own = crate::lan::lan_ip().and_then(|ip| {
+        let octets: Vec<u8> = ip.split('.').filter_map(|part| part.parse().ok()).collect();
+        if octets.len() == 4 {
+            Some((octets[0], octets[1], octets[2], octets[3]))
+        } else {
+            None
+        }
+    });
+    let bind = own
+        .map(|(a, b, c, d)| format!("{a}.{b}.{c}.{d}:0"))
+        .unwrap_or_else(|| "0.0.0.0:0".to_string());
+    let Ok(socket) = UdpSocket::bind(&bind) else {
         return Vec::new();
     };
     let _ = socket.set_read_timeout(Some(Duration::from_millis(250)));
-    let locations = exchange(&socket, &[addr], 2500);
+    let locations = exchange(&socket, &[addr], &[], 2500);
     describe_all(locations)
 }
 
 /// 发送 M-SEARCH 并在超时窗口内收集 LOCATION。
-fn exchange(socket: &UdpSocket, targets: &[SocketAddr], timeout_ms: u64) -> Vec<String> {
+fn exchange(
+    socket: &UdpSocket,
+    targets: &[SocketAddr],
+    hosts: &[SocketAddr],
+    timeout_ms: u64,
+) -> Vec<String> {
     let deadline = Instant::now() + Duration::from_millis(timeout_ms.clamp(800, 6000));
     let mut locations: Vec<String> = Vec::new();
     let mut buffer = [0u8; 4096];
@@ -102,6 +133,15 @@ fn exchange(socket: &UdpSocket, targets: &[SocketAddr], timeout_ms: u64) -> Vec<
             for target in targets {
                 for st in [RENDERER_ST, "ssdp:all"] {
                     let _ = socket.send_to(msearch(st).as_bytes(), target);
+                }
+            }
+            // 第二、三轮补上单播扫段（每轮只发一半，避免一次灌满缓冲）。
+            if rounds > 0 && !hosts.is_empty() {
+                let chunk = (hosts.len() + 1) / 2;
+                let start = if rounds == 1 { 0 } else { chunk };
+                let end = if rounds == 1 { chunk } else { hosts.len() };
+                for host in &hosts[start.min(hosts.len())..end.min(hosts.len())] {
+                    let _ = socket.send_to(msearch("ssdp:all").as_bytes(), host);
                 }
             }
             rounds += 1;

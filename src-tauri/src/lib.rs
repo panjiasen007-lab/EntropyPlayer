@@ -1843,7 +1843,7 @@ fn lan_play(
 /// 搜索局域网内的 DLNA 渲染器（电视 / 音箱 / 功放）。
 #[tauri::command(async)]
 fn dlna_discover() -> String {
-    let devices = dlna::discover(3000);
+    let devices = dlna::discover(4500);
     let items: Vec<String> = devices
         .iter()
         .map(|device| {
