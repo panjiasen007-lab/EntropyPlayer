@@ -959,6 +959,7 @@ function navigate(next: RouteName, record: boolean): void {
     mediaProbeCandidates = [];
     mediaProbeDiag = [];
     mediaProbeLoading = false;
+    mediaSaving = false;
     mediaDlnaSearched = false;
     // 扫描结果保留：再次进入多媒体直接复用上次结果，只有点「搜索服务器 / 刷新」才重新扫描。
   }
@@ -11774,7 +11775,25 @@ let mediaProbeLoading = false;
 let mediaProbeError = '';
 let mediaQuickAddress = '';
 let mediaQuickUser = '';
+/** 快速添加的密码：探测会重绘页面，必须单独记住才能回填（仅内存）。 */
+let mediaQuickPassword = '';
 let mediaProbeCredentials = { username: '', password: '' };
+/**
+ * 手动配置表单的草稿：点「保存并连接」后页面会重绘，
+ * 若直接读 DOM 会把输入全部清空；这里把输入落进草稿，重绘时原样回填。
+ * 密码只保存在内存里，不落盘。
+ */
+let mediaFormDraft = {
+  protocol: 'webdav',
+  name: '',
+  host: '',
+  port: '',
+  path: '',
+  username: '',
+  password: '',
+};
+/** 正在保存并连接：按钮显示进度并避免重复提交。 */
+let mediaSaving = false;
 /** 探测失败时的连通性诊断结果（路由 / 端口）。 */
 let mediaProbeDiag: { label: string; ok: boolean; detail: string }[] = [];
 let mediaProbeCandidates: {
@@ -12192,7 +12211,7 @@ function mediaQuickFormHTML(): string {
         <input name="username" autocomplete="username" placeholder="无密码共享留空" value="${esc(mediaQuickUser)}" />
       </label>
       <label>密码（可选）
-        <input name="password" type="password" autocomplete="current-password" />
+        <input name="password" type="password" autocomplete="current-password" value="${esc(mediaQuickPassword)}" />
       </label>
       ${mediaProbeError ? `<div class="ep-media-error">${esc(mediaProbeError)}</div>` : ''}
       ${mediaProbeDiag.length
@@ -12266,42 +12285,77 @@ function mediaCandidateHTML(candidate: {
   </div>`;
 }
 
+/** 把表单里的输入保存到草稿：页面重绘 / 连接失败后仍能看到刚才填的内容。 */
+function captureMediaForm(form: HTMLFormElement): void {
+  const data = new FormData(form);
+  if (form.matches('[data-media-quick]')) {
+    mediaQuickAddress = String(data.get('address') ?? '').trim();
+    mediaQuickUser = String(data.get('username') ?? '');
+    mediaQuickPassword = String(data.get('password') ?? '');
+    return;
+  }
+  mediaFormDraft = {
+    protocol: String(data.get('protocol') ?? mediaFormDraft.protocol),
+    name: String(data.get('name') ?? ''),
+    host: String(data.get('host') ?? ''),
+    port: String(data.get('port') ?? ''),
+    path: String(data.get('path') ?? ''),
+    username: String(data.get('username') ?? ''),
+    password: String(data.get('password') ?? ''),
+  };
+}
+
+/** 打开添加 / 编辑表单时重置草稿：编辑用已保存的值回填，密码留空。 */
+function resetMediaFormDraft(server?: MediaServer): void {
+  mediaFormDraft = {
+    protocol: server?.protocol ?? 'webdav',
+    name: server?.name ?? '',
+    host: server?.host ?? '',
+    port: server ? String(server.port) : '',
+    path: server?.path ?? '',
+    username: server?.username ?? '',
+    password: '',
+  };
+}
+
 function mediaFormHTML(): string {
   if (!mediaEditingId && !mediaFormAdvanced) return mediaQuickFormHTML();
   const editing = mediaEditingId
     ? mediaServers.find((server) => server.id === mediaEditingId)
     : undefined;
+  const draft = mediaFormDraft;
   return `<form class="ep-media-form" data-media-form>
     <label>协议
       <select name="protocol">
-        <option value="webdav"${editing?.protocol === 'webdav' || !editing ? ' selected' : ''}>WebDAV（HTTP）</option>
-        <option value="webdavs"${editing?.protocol === 'webdavs' ? ' selected' : ''}>WebDAV（HTTPS）</option>
-        <option value="smb"${editing?.protocol === 'smb' ? ' selected' : ''}>SMB / CIFS</option>
+        <option value="webdav"${draft.protocol === 'webdav' ? ' selected' : ''}>WebDAV（HTTP）</option>
+        <option value="webdavs"${draft.protocol === 'webdavs' ? ' selected' : ''}>WebDAV（HTTPS）</option>
+        <option value="smb"${draft.protocol === 'smb' ? ' selected' : ''}>SMB / CIFS</option>
       </select>
     </label>
     <label>名称
-      <input name="name" placeholder="例如 家里的 NAS" value="${esc(editing?.name ?? '')}" />
+      <input name="name" placeholder="例如 家里的 NAS" value="${esc(draft.name)}" />
     </label>
     <label>地址
-      <input name="host" required placeholder="192.168.1.10 或 nas.local" value="${esc(editing?.host ?? '')}" />
+      <input name="host" required placeholder="192.168.1.10 或 nas.local" value="${esc(draft.host)}" />
     </label>
     <label>端口
-      <input name="port" type="number" min="0" max="65535" placeholder="留空使用默认端口" value="${editing?.port ?? ''}" />
+      <input name="port" type="number" min="0" max="65535" placeholder="留空使用默认端口" value="${esc(draft.port)}" />
     </label>
     <label>路径 / 共享
-      <input name="path" placeholder="WebDAV：/music　SMB：Music/无损" value="${esc(editing?.path ?? '')}" />
+      <input name="path" placeholder="WebDAV：/music　SMB：Music/无损" value="${esc(draft.path)}" />
     </label>
     <label>用户名
-      <input name="username" autocomplete="username" value="${esc(editing?.username ?? '')}" />
+      <input name="username" autocomplete="username" value="${esc(draft.username)}" />
     </label>
     <label>密码
-      <input name="password" type="password" autocomplete="current-password" placeholder="${editing && editing.hasPassword ? '留空沿用已保存密码' : ''}" />
+      <input name="password" type="password" autocomplete="current-password" value="${esc(draft.password)}" placeholder="${editing && editing.hasPassword ? '留空沿用已保存密码' : ''}" />
     </label>
+    ${mediaSaving ? '<div class="ep-media-section-note">正在保存并测试连接…</div>' : ''}
     ${mediaError ? `<div class="ep-media-error">${esc(mediaError)}</div>` : ''}
     <div class="ep-media-form-actions">
       ${editing ? '' : '<button type="button" class="ep-media-ghost" data-media-quick-toggle>返回快速添加</button>'}
       <button type="button" class="ep-media-ghost" data-media-cancel>取消</button>
-      <button type="submit" class="ep-media-primary">保存并连接</button>
+      <button type="submit" class="ep-media-primary"${mediaSaving ? ' disabled' : ''}>${mediaSaving ? '正在连接…' : '保存并连接'}</button>
     </div>
   </form>`;
 }
@@ -12492,12 +12546,21 @@ function onMediaClick(event: MouseEvent): void {
   if (target.closest('[data-media-advanced]')) {
     mediaFormAdvanced = true;
     mediaError = '';
+    // 把手动配置草稿接到快速添加已填的地址 / 账号上，避免两个表单各填一半。
+    resetMediaFormDraft();
+    mediaFormDraft.host = mediaHostOf(mediaQuickAddress);
+    mediaFormDraft.username = mediaQuickUser;
+    mediaFormDraft.password = mediaQuickPassword;
     renderMediaCenter();
     return;
   }
   if (target.closest('[data-media-quick-toggle]')) {
     mediaFormAdvanced = false;
     mediaError = '';
+    // 回到快速添加时带回手动配置里填过的地址 / 账号，别让用户重输。
+    if (mediaFormDraft.host) mediaQuickAddress = mediaFormDraft.host;
+    if (mediaFormDraft.username) mediaQuickUser = mediaFormDraft.username;
+    if (mediaFormDraft.password) mediaQuickPassword = mediaFormDraft.password;
     renderMediaCenter();
     return;
   }
@@ -12523,6 +12586,7 @@ function onMediaClick(event: MouseEvent): void {
     mediaProbeError = '';
     mediaProbeCandidates = [];
     mediaProbeDiag = [];
+    resetMediaFormDraft();
     renderMediaCenter();
     return;
   }
@@ -12531,6 +12595,8 @@ function onMediaClick(event: MouseEvent): void {
     mediaFormOpen = true;
     mediaEditingId = edit.dataset.mediaEdit;
     mediaError = '';
+    // 编辑时用已保存的配置回填，密码留空（留空沿用已保存密码）。
+    resetMediaFormDraft(mediaServers.find((server) => server.id === edit.dataset.mediaEdit));
     renderMediaCenter();
     return;
   }
@@ -12553,6 +12619,8 @@ function onMediaClick(event: MouseEvent): void {
     mediaProbeCandidates = [];
     mediaProbeDiag = [];
     mediaFormAdvanced = false;
+    mediaSaving = false;
+    resetMediaFormDraft();
     renderMediaCenter();
     return;
   }
@@ -12649,8 +12717,10 @@ async function submitMediaForm(form: HTMLFormElement): Promise<void> {
     if (!address) return;
     const username = String(data.get('username') ?? '');
     const password = String(data.get('password') ?? '');
+    // 先落盘到内存：下面会重绘表单显示「正在扫描」，输入不能丢。
     mediaQuickAddress = address;
     mediaQuickUser = username;
+    mediaQuickPassword = password;
     mediaProbeCredentials = { username, password };
     mediaProbeLoading = true;
     mediaProbeError = '';
@@ -12671,6 +12741,7 @@ async function submitMediaForm(form: HTMLFormElement): Promise<void> {
       }
     }
     renderMediaCenter();
+    if (mediaProbeError) toast(`多媒体 · ${mediaProbeError}`, 'error');
     return;
   }
   const data = new FormData(form);
@@ -12684,19 +12755,25 @@ async function submitMediaForm(form: HTMLFormElement): Promise<void> {
     username: String(data.get('username') ?? ''),
     password: String(data.get('password') ?? ''),
   };
+  // 保存到草稿再重绘：连接失败时用户不必重新填写（含密码）。
+  captureMediaForm(form);
   mediaError = '';
-  mediaLoading = true;
+  mediaSaving = true;
   renderMediaCenter();
   const result = await engine.lanAddServer(payload);
-  mediaLoading = false;
+  mediaSaving = false;
   if (!result.ok) {
     mediaError = result.message ?? '连接失败';
     renderMediaCenter();
+    toast(`多媒体 · ${mediaError}`, 'error');
     return;
   }
   mediaFormOpen = false;
   mediaEditingId = null;
   mediaFormAdvanced = false;
+  mediaError = '';
+  resetMediaFormDraft();
+  mediaQuickPassword = '';
   toast('服务器已保存', 'ok');
   await refreshMediaServers();
   if (result.id) await openMediaServer(result.id);
