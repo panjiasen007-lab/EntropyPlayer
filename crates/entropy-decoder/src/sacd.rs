@@ -5,16 +5,58 @@
 //!   再交给 FFmpeg 的 DSF 解复用器解码；
 //! - 缓存按镜像路径 + 大小 + 修改时间命名，镜像变化会重新展开。
 
+use std::borrow::Cow;
+use std::collections::VecDeque;
 use std::fs::{self, File};
-use std::io::{BufReader, BufWriter, Write};
+use std::io::{BufReader, BufWriter, Read, Seek, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
 
 use entropy_core::ErrorCode;
-use scarletbook::output::{Format, OutputOptions};
-use scarletbook::{Disc, Slot};
+use scarletbook::audio::{AudioFrame, TrackAudio};
+use scarletbook::output::{Format, OutputOptions, PositionSource};
+use scarletbook::{CursorOptions, Disc, FrameSpan, Slot};
 
 use crate::DecodeError;
+
+/// 进程内串行化 SACD 轨道展开：同一轨可能同时被「播放」与「后台预取」请求，
+/// 并发写同一个缓存文件会互相踩坏；串行后第二次请求直接命中缓存。
+static EXTRACT_LOCK: Mutex<()> = Mutex::new(());
+
+/// 单轨展开的帧窗口：`Layout::fill` 按顺序取位置，偶尔会回头取最近几帧，必须保留。
+struct FrameWindow<'a, R: Read + Seek> {
+    frames: TrackAudio<'a, R>,
+    kept: VecDeque<AudioFrame>,
+}
+
+impl<R: Read + Seek> PositionSource for FrameWindow<'_, R> {
+    fn content(&mut self, t: u32) -> Result<Cow<'_, [u8]>, scarletbook::Error> {
+        while self.kept.back().is_none_or(|f| f.number < t) {
+            let frame = self
+                .frames
+                .next()
+                .ok_or(scarletbook::Error::InvalidArgument("past the range"))??;
+            self.kept.push_back(frame);
+        }
+        while self
+            .kept
+            .front()
+            .is_some_and(|f| f.number.saturating_add(4) < t)
+        {
+            self.kept.pop_front();
+        }
+        let front = self.kept.front().map_or(t, |f| f.number);
+        let index = t
+            .checked_sub(front)
+            .ok_or(scarletbook::Error::InvalidArgument("no longer held"))?;
+        let frame = self
+            .kept
+            .get(index as usize)
+            .ok_or(scarletbook::Error::InvalidArgument("not held"))?;
+        Ok(Cow::Borrowed(&frame.data))
+    }
+}
 
 /// SACD 音频区固定为 DSD64（2.8224 MHz）。
 pub const SACD_SAMPLE_RATE: u32 = 2_822_400;
@@ -171,13 +213,27 @@ pub fn cached_dsf_path(iso: &Path, number: u16) -> PathBuf {
         .join(format!("{:016x}-t{number:03}.dsf", hash_text(&key)))
 }
 
-/// 把单轨展开为 DSF 文件；已存在且非空时直接复用。
-pub fn extract_track_dsf(iso: &Path, number: u16, dest: &Path) -> Result<(), DecodeError> {
-    if dest
-        .metadata()
+fn cache_ready(dest: &Path) -> bool {
+    dest.metadata()
         .map(|meta| meta.is_file() && meta.len() > 44)
         .unwrap_or(false)
-    {
+}
+
+/// 把单轨展开为 DSF 文件；已存在且非空时直接复用。
+///
+/// 采用「顺着读一遍」的方式展开：`Layout::read_at` 在没有定位索引时每读 4 MB
+/// 都会从音频区第一扇区重新扫描，整张镜像上逐轨提取会越来越慢（实测从 3 秒涨到
+/// 30 秒以上，切歌时表现为整段卡死）。这里改用 `Layout::fill` + 顺序帧游标，
+/// 每个数据扇区只读一次，单轨展开约 0.1–0.2 秒。
+pub fn extract_track_dsf(iso: &Path, number: u16, dest: &Path) -> Result<(), DecodeError> {
+    if cache_ready(dest) {
+        return Ok(());
+    }
+    let _guard = EXTRACT_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    // 等锁期间可能已被另一路展开完成：再查一次缓存。
+    if cache_ready(dest) {
         return Ok(());
     }
     if let Some(parent) = dest.parent() {
@@ -194,8 +250,8 @@ pub fn extract_track_dsf(iso: &Path, number: u16, dest: &Path) -> Result<(), Dec
             format!("无法读取 SACD 镜像：{error}"),
         )
     })?;
-    let mut disc =
-        Disc::open(BufReader::new(file)).map_err(|error| sacd_error("曲目表解析失败", error))?;
+    let mut disc = Disc::open(BufReader::with_capacity(1 << 20, file))
+        .map_err(|error| sacd_error("曲目表解析失败", error))?;
     let slot = pick_slot(&disc)
         .ok_or_else(|| DecodeError::new(ErrorCode::FormatUnsupported, "SACD 音频区不可用"))?;
     let (first, end) = disc
@@ -212,12 +268,19 @@ pub fn extract_track_dsf(iso: &Path, number: u16, dest: &Path) -> Result<(), Dec
         )
     })?;
     let mut writer = BufWriter::with_capacity(1 << 20, writer_file);
+    let cursor = disc
+        .audio_cursor(slot, FrameSpan::Range(first, end), CursorOptions::new())
+        .map_err(|error| sacd_error("轨道定位失败", error))?;
+    let mut source = FrameWindow {
+        frames: disc.read_track_audio(cursor),
+        kept: VecDeque::new(),
+    };
     let mut buffer = vec![0u8; 4 << 20];
     let size = layout.size();
     let mut offset = 0u64;
     while offset < size {
         let filled = layout
-            .read_at(&mut disc, offset, &mut buffer)
+            .fill(offset, &mut buffer, &mut source)
             .map_err(|error| sacd_error("DSD 数据展开失败", error))?;
         if filled == 0 {
             break;

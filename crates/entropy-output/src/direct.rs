@@ -219,6 +219,11 @@ fn spawn_reader(
         .spawn(move || {
             let mut bytes = vec![0u8; 32 * 1024];
             let mut converted: Vec<u8> = Vec::with_capacity(48 * 1024);
+            // 跨次 read 的残留字节：管道的 read 可能截断在一个 f32 中间（环形缓冲满、
+            // 解码器被反压时尤其常见），直接丢弃会让后续采样整体错位成白噪声 /
+            // 声道错乱；必须先与上次残留拼接再按 4 字节切分。
+            let mut pending: Vec<u8> = Vec::with_capacity(4);
+            let mut frame_bytes: Vec<u8> = Vec::with_capacity(32 * 1024 + 4);
             loop {
                 if shared.lock_ring().generation != generation {
                     break;
@@ -234,9 +239,20 @@ fn spawn_reader(
                         break;
                     }
                     Ok(size) => {
+                        frame_bytes.clear();
+                        frame_bytes.extend_from_slice(&pending);
+                        frame_bytes.extend_from_slice(&bytes[..size]);
+                        let usable = frame_bytes.len() / 4 * 4;
+                        pending.clear();
+                        if usable < frame_bytes.len() {
+                            pending.extend_from_slice(&frame_bytes[usable..]);
+                        }
+                        if usable == 0 {
+                            continue;
+                        }
                         // FFmpeg 给的是 f32le；转成协商好的整数线格式再入队。
                         converted.clear();
-                        convert_f32_to_wire(&bytes[..size], &mut converted, wire_bits);
+                        convert_f32_to_wire(&frame_bytes[..usable], &mut converted, wire_bits);
                         if converted.is_empty() {
                             continue;
                         }
@@ -581,7 +597,7 @@ impl DirectHandle {
                 ack: ack_tx,
             })
             .map_err(|_| AudioError::new(ErrorCode::StreamOpenFailed, "直驱解码线程已退出"))?;
-        match ack_rx.recv_timeout(Duration::from_secs(3)) {
+        match ack_rx.recv_timeout(Duration::from_secs(8)) {
             Ok(result) => result,
             Err(_) => Err(AudioError::new(
                 ErrorCode::StreamOpenFailed,

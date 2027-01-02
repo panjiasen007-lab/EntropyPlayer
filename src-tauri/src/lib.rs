@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use entropy_core::{AudioFormat, EngineError, ErrorCode, OutputMode, PlayMode, PlaybackState, Track};
 use entropy_decoder::{decode_preview, probe, DecodeError};
@@ -248,6 +248,53 @@ fn dsd_pcm_rate_for(track: &Track, configured: u32) -> Option<u32> {
     }
     let carrier = 44_100u32.saturating_mul(dsd_multiple_of(track)) / 16;
     Some(if carrier >= 44_100 { carrier } else { 176_400 })
+}
+
+/// 后台预取 SACD 镜像的下一轨：切歌时 DSF 缓存已经就绪，不再等待展开。
+///
+/// 镜像越大、轨道越靠后，首次展开越慢（要从音频区开头顺序扫到该轨）；预取后
+/// 下一轨命中缓存只需一次文件检查。与播放共用进程内的展开串行锁，不会重复写缓存。
+fn prefetch_sacd_next(track: &Track) {
+    let Some(sheet) = track.cue_sheet.as_deref() else {
+        return;
+    };
+    let iso = Path::new(sheet);
+    if !has_extension(iso, "iso") {
+        return;
+    }
+    let Some(number) = track.cue_index else {
+        return;
+    };
+    if number == 0 {
+        return;
+    }
+    let next = number.saturating_add(1);
+    let dest = entropy_decoder::sacd::cached_dsf_path(iso, next);
+    if dest.is_file() {
+        return;
+    }
+    static PREFETCHING: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+    let pending = PREFETCHING.get_or_init(|| Mutex::new(HashSet::new()));
+    {
+        let mut guard = pending
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !guard.insert(dest.clone()) {
+            return;
+        }
+    }
+    let iso = iso.to_path_buf();
+    let _ = std::thread::Builder::new()
+        .name("entropy-sacd-prefetch".into())
+        .spawn(move || {
+            let _ = entropy_decoder::sacd::ensure_track_dsf(&iso, next);
+            if let Some(pending) = PREFETCHING.get() {
+                pending
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .remove(&dest);
+            }
+        });
 }
 
 /// 让真实音频输出跟随内核的当前曲目 / 播放状态。
@@ -625,6 +672,7 @@ fn sync_audio(engine: &mut Engine, audio: &AudioHandle, force_reload: bool) {
         audio.set_gain_db(effective_gain_db(engine.volume_db));
         // 采样率可能随曲目变化；按新速率重算 EQ 系数，避免滤波频点漂移。
         audio.set_eq(engine.eq_enabled, &engine.eq_bands);
+        prefetch_sacd_next(&track);
     }
     engine.set_stream_active(audio.is_active());
     let info = audio.stream_info();
@@ -4437,8 +4485,19 @@ pub fn run() {
                                 if let Some(audio_ref) = audio.as_ref() {
                                     sync_audio(&mut engine, audio_ref, true);
                                 }
-                            } else if let Some(audio_ref) = audio.as_ref() {
-                                audio_ref.close_stream();
+                            } else {
+                                // 队列播完 / 暂停：USB 直驱会话与共享流都必须释放，
+                                // 否则直驱会继续占用 DAC 输出静音（系统提示音也听不到）。
+                                #[cfg(target_os = "android")]
+                                {
+                                    usb_direct::shutdown();
+                                    engine.set_dsd_status(None, 0, None);
+                                    engine.set_stream_status(48_000, 16, false);
+                                    engine.set_stream_active(false);
+                                }
+                                if let Some(audio_ref) = audio.as_ref() {
+                                    audio_ref.close_stream();
+                                }
                             }
                             full_snapshot = Some(engine.snapshot().to_json());
                         }

@@ -42,7 +42,10 @@ object FormatNegotiator {
     private const val TARGET_URB_US = 8_000
     private const val TARGET_IN_FLIGHT_US = 96_000
     private const val MAX_PACKETS_PER_URB = 64
-    private const val RING_MS = 300
+    /** PCM 环形缓冲时长：设备调度抖动时靠它兜底，避免等时包欠载（听感是断断续续）。 */
+    private const val RING_MS_PCM = 700
+    /** DoP / 原生 DSD 保持 300 ms，避免高码率 DSD 占用过多内存。 */
+    private const val RING_MS_DSD = 300
 
     /**
      * 单个 URB 的缓冲字节上限。
@@ -176,7 +179,7 @@ object FormatNegotiator {
                                     packetsPerUrb = packetsPerUrb,
                                     urbCount = ceilDiv(TARGET_IN_FLIGHT_US.toLong(), urbUs.toLong()).toInt()
                                         .coerceIn(2, MAX_URBS_IN_FLIGHT),
-                                    ringFrames = max(1, sourceRate * RING_MS / 1000),
+                                    ringFrames = max(1, sourceRate * (if (dop) RING_MS_DSD else RING_MS_PCM) / 1000),
                                     endpointSetsSampleRate = alt.endpointSetsSampleRate,
                                     feedbackPacketBytes = feedback?.let { minOf(it.maxPacketBytes, 4).coerceAtLeast(3) } ?: 0,
                                     feedbackIntervalUs = feedback?.let { serviceInterval(baseIntervalUs, it.interval) } ?: 0,
@@ -285,7 +288,7 @@ object FormatNegotiator {
                                 packetsPerUrb = packetsPerUrb,
                                 urbCount = ceilDiv(TARGET_IN_FLIGHT_US.toLong(), urbUs.toLong()).toInt()
                                     .coerceIn(2, MAX_URBS_IN_FLIGHT),
-                                ringFrames = max(1, containerRate * RING_MS / 1000),
+                                ringFrames = max(1, containerRate * RING_MS_DSD / 1000),
                                 endpointSetsSampleRate = alt.endpointSetsSampleRate,
                                 feedbackPacketBytes = feedback?.let { minOf(it.maxPacketBytes, 4).coerceAtLeast(3) } ?: 0,
                                 feedbackIntervalUs = feedback?.let { serviceInterval(baseIntervalUs, it.interval) } ?: 0,
